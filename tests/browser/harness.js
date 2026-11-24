@@ -925,7 +925,32 @@
     const panel = document.getElementById('xhs-enhanced-goods-panel');
     assert(Boolean(panel), 'goods panel appears on goods-detail route');
     assert(document.getElementById('xhs-enhanced-goods-scan') && document.getElementById('xhs-enhanced-goods-download'), 'goods panel exposes scan and download buttons');
+    // Manual rescan is now a compact icon in the title row, not a primary
+    // button. Its click must rescan/report status without collapsing the panel.
+    const scanIcon = document.getElementById('xhs-enhanced-goods-scan');
+    assert(Boolean(scanIcon) && Boolean(scanIcon.closest('.xhs-enhanced-goods-title')), 'scan control lives in the title row as an icon');
+    assert(scanIcon.textContent === '↻', 'scan icon uses a compact rescan glyph');
+    scanIcon.click();
+    await checkpoint();
+    assert(!panel.classList.contains('xhs-enhanced-goods-collapsed'), 'clicking scan icon does not collapse the panel');
+    assert(/扫描完成|未发现/.test(document.getElementById('xhs-enhanced-goods-status').textContent), 'scan icon reports scan status');
     assert(document.querySelectorAll('#xhs-enhanced-goods-format option').length === 3, 'goods format selector offers png/original/jpeg');
+    // Collapse toggle: one click shrinks the panel to its title row, another
+    // click restores the full control body.
+    const collapseBtn = document.getElementById('xhs-enhanced-goods-collapse');
+    assert(Boolean(collapseBtn), 'goods panel exposes a collapse control');
+    const bodyNode = panel.querySelector('.xhs-enhanced-goods-body');
+    assert(Boolean(bodyNode), 'goods panel wraps controls in a collapsible body');
+    collapseBtn.click();
+    await checkpoint();
+    assert(panel.classList.contains('xhs-enhanced-goods-collapsed'), 'collapse control adds collapsed class');
+    assert(getComputedStyle(bodyNode).display === 'none', 'collapsed body is hidden');
+    assert(collapseBtn.getAttribute('aria-expanded') === 'false', 'collapse control reports collapsed state');
+    collapseBtn.click();
+    await checkpoint();
+    assert(!panel.classList.contains('xhs-enhanced-goods-collapsed'), 'clicking again expands the panel');
+    assert(getComputedStyle(bodyNode).display !== 'none', 'expanded body is visible');
+    assert(collapseBtn.getAttribute('aria-expanded') === 'true', 'collapse control reports expanded state');
     // Product-gallery-like images plus a static JS asset and an avatar that
     // must be filtered out by the default scan. The gallery image sits in a
     // swiper container (→ 主图), the detail image in the graphic-detail
@@ -1008,6 +1033,19 @@
     assert(secondStatus && !/主图已压缩/.test(secondStatus.textContent), 'disabling compress-main keeps original bytes', secondStatus ? secondStatus.textContent : '<no status node>');
     compressToggle.checked = true;
     compressToggle.dispatchEvent(new Event('change'));
+    // Collapse state lives at module scope, so it survives the panel being
+    // destroyed and rebuilt on an SPA route round-trip.
+    document.getElementById('xhs-enhanced-goods-collapse').click();
+    await checkpoint();
+    api.setTestRoute('/search_result');
+    await checkpoint();
+    api.setTestRoute('/goods-detail/685d0fe3c16548001691655c');
+    await checkpoint();
+    const rebuiltPanel = document.getElementById('xhs-enhanced-goods-panel');
+    assert(rebuiltPanel && rebuiltPanel.classList.contains('xhs-enhanced-goods-collapsed'), 'collapse state persists across SPA panel recreation');
+    document.getElementById('xhs-enhanced-goods-collapse').click();
+    await checkpoint();
+    assert(!rebuiltPanel.classList.contains('xhs-enhanced-goods-collapsed'), 'rebuilt panel can be expanded again');
     // Leaving the goods route removes the panel (SPA navigation safety).
     api.setTestRoute('/search_result');
     await checkpoint();

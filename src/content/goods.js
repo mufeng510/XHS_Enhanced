@@ -50,6 +50,8 @@ const FORMAT_ID = 'xhs-enhanced-goods-format';
 const DECOR_ID = 'xhs-enhanced-goods-decorations';
 const COMPRESS_ID = 'xhs-enhanced-goods-compress-main';
 const SKU_ID = 'xhs-enhanced-goods-sku';
+const COLLAPSE_ID = 'xhs-enhanced-goods-collapse';
+const COLLAPSED_CLASS = 'xhs-enhanced-goods-collapsed';
 // 页面「选规格」接口返回的 SKU 预览图通过注入的 main-world 钩子捕获。
 const SKU_HOOK_ATTR = 'data-xhs-enhanced-sku-hook';
 const SKU_MSG = 'xhs-enhanced:sku-variant-data';
@@ -67,6 +69,10 @@ let formatSelect = null;
 let decorToggle = null;
 let compressToggle = null;
 let skuToggle = null;
+let collapseButton = null;
+// Collapse state lives at module scope so it survives SPA route changes that
+// destroy and rebuild the panel (but resets on a full page reload).
+let panelCollapsed = false;
 let pendingSkuResolve = null;
 let skuMessageBound = false;
 let observer = null;
@@ -119,6 +125,24 @@ function setBusy(busy) {
   if (scanButton) scanButton.disabled = busy;
   if (downloadButton) downloadButton.disabled = busy;
   if (downloadButton) downloadButton.textContent = busy ? '下载中…' : '下载高清图';
+}
+
+// Collapse/expand the panel so it occupies minimal space on the goods page.
+// Only the header (title + toggle) stays visible when collapsed.
+function applyCollapsedState() {
+  if (!panel || !panel.isConnected) return;
+  panel.classList.toggle(COLLAPSED_CLASS, panelCollapsed);
+  if (collapseButton) {
+    collapseButton.textContent = panelCollapsed ? '＋' : '−';
+    collapseButton.title = panelCollapsed ? '展开面板' : '收起面板';
+    collapseButton.setAttribute('aria-label', panelCollapsed ? '展开面板' : '收起面板');
+    collapseButton.setAttribute('aria-expanded', String(!panelCollapsed));
+  }
+}
+
+function onToggleCollapse() {
+  panelCollapsed = !panelCollapsed;
+  applyCollapsedState();
 }
 
 // DOM-side candidates: rendered <img>/<source> nodes (currentSrc/src/data-*,
@@ -771,26 +795,58 @@ function buildPanel() {
 
   const header = doc.createElement('div');
   header.className = 'xhs-enhanced-goods-title';
-  header.textContent = TITLE_TEXT;
-  element.appendChild(header);
+  const titleNode = doc.createElement('span');
+  titleNode.textContent = TITLE_TEXT;
+  header.appendChild(titleNode);
 
-  const buttonRow = doc.createElement('div');
-  buttonRow.className = 'xhs-enhanced-goods-row';
+  const headerActions = doc.createElement('div');
+  headerActions.className = 'xhs-enhanced-goods-header-actions';
+  // Manual rescan is a small icon in the title row so it no longer competes
+  // with the primary download button. Auto-scan (800ms) + the DOM observer
+  // cover the common cases; this is a "rescan now" / visible-status affordance.
   scanButton = doc.createElement('button');
   scanButton.type = 'button';
   scanButton.id = SCAN_BUTTON_ID;
-  scanButton.className = 'xhs-enhanced-goods-secondary';
-  scanButton.textContent = '扫描图片';
-  scanButton.addEventListener('click', onManualScan);
+  scanButton.className = 'xhs-enhanced-goods-scan-icon';
+  scanButton.textContent = '↻';
+  scanButton.title = '重新扫描';
+  scanButton.setAttribute('aria-label', '重新扫描');
+  scanButton.addEventListener('click', event => {
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+    onManualScan();
+  });
+  headerActions.appendChild(scanButton);
+
+  collapseButton = doc.createElement('button');
+  collapseButton.type = 'button';
+  collapseButton.id = COLLAPSE_ID;
+  collapseButton.className = 'xhs-enhanced-goods-collapse';
+  // Stop the button click from also reaching the header's click handler,
+  // otherwise a single click would toggle twice.
+  collapseButton.addEventListener('click', event => {
+    if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+    onToggleCollapse();
+  });
+  headerActions.appendChild(collapseButton);
+  header.appendChild(headerActions);
+  // Clicking anywhere on the title row is a convenient accordion toggle too.
+  header.addEventListener('click', onToggleCollapse);
+  element.appendChild(header);
+
+  const body = doc.createElement('div');
+  body.className = 'xhs-enhanced-goods-body';
+  element.appendChild(body);
+
+  const buttonRow = doc.createElement('div');
+  buttonRow.className = 'xhs-enhanced-goods-row';
   downloadButton = doc.createElement('button');
   downloadButton.type = 'button';
   downloadButton.id = DOWNLOAD_BUTTON_ID;
   downloadButton.className = 'xhs-enhanced-goods-primary';
   downloadButton.textContent = '下载高清图';
   downloadButton.addEventListener('click', onDownload);
-  buttonRow.appendChild(scanButton);
   buttonRow.appendChild(downloadButton);
-  element.appendChild(buttonRow);
+  body.appendChild(buttonRow);
 
   const formatLabel = doc.createElement('label');
   formatLabel.className = 'xhs-enhanced-goods-field';
@@ -807,7 +863,7 @@ function buildPanel() {
   }
   formatSelect.addEventListener('change', onFormatChange);
   formatLabel.appendChild(formatSelect);
-  element.appendChild(formatLabel);
+  body.appendChild(formatLabel);
 
   const decorLabel = doc.createElement('label');
   decorLabel.className = 'xhs-enhanced-goods-check';
@@ -817,7 +873,7 @@ function buildPanel() {
   decorToggle.addEventListener('change', onDecorationsToggle);
   decorLabel.appendChild(decorToggle);
   decorLabel.appendChild(doc.createTextNode('包含头像/表情等修饰图'));
-  element.appendChild(decorLabel);
+  body.appendChild(decorLabel);
 
   const compressLabel = doc.createElement('label');
   compressLabel.className = 'xhs-enhanced-goods-check';
@@ -828,7 +884,7 @@ function buildPanel() {
   compressToggle.addEventListener('change', onCompressToggle);
   compressLabel.appendChild(compressToggle);
   compressLabel.appendChild(doc.createTextNode('主图 / SKU 图压缩到 3MB 以内'));
-  element.appendChild(compressLabel);
+  body.appendChild(compressLabel);
 
   const skuLabel = doc.createElement('label');
   skuLabel.className = 'xhs-enhanced-goods-check';
@@ -839,20 +895,20 @@ function buildPanel() {
   skuToggle.addEventListener('change', onSkuToggle);
   skuLabel.appendChild(skuToggle);
   skuLabel.appendChild(doc.createTextNode('包含 SKU 规格图（每个规格单独一张）'));
-  element.appendChild(skuLabel);
+  body.appendChild(skuLabel);
 
   countNode = doc.createElement('p');
   countNode.id = COUNT_ID;
   countNode.className = 'xhs-enhanced-goods-count';
   countNode.textContent = COUNT_EMPTY;
-  element.appendChild(countNode);
+  body.appendChild(countNode);
 
   statusNode = doc.createElement('p');
   statusNode.id = STATUS_ID;
   statusNode.className = 'xhs-enhanced-goods-status';
   statusNode.setAttribute('role', 'status');
   statusNode.setAttribute('aria-live', 'polite');
-  element.appendChild(statusNode);
+  body.appendChild(statusNode);
 
   return element;
 }
@@ -886,6 +942,7 @@ export function ensureGoodsPanel() {
   removeGoodsPanel();
   panel = buildPanel();
   ROOT.document.body.appendChild(panel);
+  applyCollapsedState();
   installSkuNetworkHook();
   if (!skuMessageBound && typeof ROOT.addEventListener === 'function') {
     ROOT.addEventListener('message', onSkuMessage);
@@ -919,6 +976,7 @@ export function removeGoodsPanel() {
   decorToggle = null;
   compressToggle = null;
   skuToggle = null;
+  collapseButton = null;
   pendingSkuResolve = null;
   currentImages = [];
   inFlight = false;

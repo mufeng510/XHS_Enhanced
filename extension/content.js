@@ -1977,6 +1977,8 @@
   var DECOR_ID = "xhs-enhanced-goods-decorations";
   var COMPRESS_ID = "xhs-enhanced-goods-compress-main";
   var SKU_ID = "xhs-enhanced-goods-sku";
+  var COLLAPSE_ID = "xhs-enhanced-goods-collapse";
+  var COLLAPSED_CLASS = "xhs-enhanced-goods-collapsed";
   var SKU_HOOK_ATTR = "data-xhs-enhanced-sku-hook";
   var SKU_MSG = "xhs-enhanced:sku-variant-data";
   var TITLE_TEXT = "\u{1F4F7} \u5546\u54C1\u9AD8\u6E05\u56FE\u4E0B\u8F7D";
@@ -1992,6 +1994,8 @@
   var decorToggle = null;
   var compressToggle = null;
   var skuToggle = null;
+  var collapseButton = null;
+  var panelCollapsed = false;
   var pendingSkuResolve = null;
   var skuMessageBound = false;
   var observer = null;
@@ -2040,6 +2044,20 @@
     if (scanButton) scanButton.disabled = busy;
     if (downloadButton) downloadButton.disabled = busy;
     if (downloadButton) downloadButton.textContent = busy ? "\u4E0B\u8F7D\u4E2D\u2026" : "\u4E0B\u8F7D\u9AD8\u6E05\u56FE";
+  }
+  function applyCollapsedState() {
+    if (!panel || !panel.isConnected) return;
+    panel.classList.toggle(COLLAPSED_CLASS, panelCollapsed);
+    if (collapseButton) {
+      collapseButton.textContent = panelCollapsed ? "\uFF0B" : "\u2212";
+      collapseButton.title = panelCollapsed ? "\u5C55\u5F00\u9762\u677F" : "\u6536\u8D77\u9762\u677F";
+      collapseButton.setAttribute("aria-label", panelCollapsed ? "\u5C55\u5F00\u9762\u677F" : "\u6536\u8D77\u9762\u677F");
+      collapseButton.setAttribute("aria-expanded", String(!panelCollapsed));
+    }
+  }
+  function onToggleCollapse() {
+    panelCollapsed = !panelCollapsed;
+    applyCollapsedState();
   }
   function collectDomImageEntries(doc) {
     const out = [];
@@ -2697,25 +2715,48 @@
     element.setAttribute("aria-label", "\u5C0F\u7EA2\u4E66\u5546\u54C1\u9AD8\u6E05\u56FE\u7247\u4E0B\u8F7D");
     const header = doc.createElement("div");
     header.className = "xhs-enhanced-goods-title";
-    header.textContent = TITLE_TEXT;
-    element.appendChild(header);
-    const buttonRow = doc.createElement("div");
-    buttonRow.className = "xhs-enhanced-goods-row";
+    const titleNode = doc.createElement("span");
+    titleNode.textContent = TITLE_TEXT;
+    header.appendChild(titleNode);
+    const headerActions = doc.createElement("div");
+    headerActions.className = "xhs-enhanced-goods-header-actions";
     scanButton = doc.createElement("button");
     scanButton.type = "button";
     scanButton.id = SCAN_BUTTON_ID;
-    scanButton.className = "xhs-enhanced-goods-secondary";
-    scanButton.textContent = "\u626B\u63CF\u56FE\u7247";
-    scanButton.addEventListener("click", onManualScan);
+    scanButton.className = "xhs-enhanced-goods-scan-icon";
+    scanButton.textContent = "\u21BB";
+    scanButton.title = "\u91CD\u65B0\u626B\u63CF";
+    scanButton.setAttribute("aria-label", "\u91CD\u65B0\u626B\u63CF");
+    scanButton.addEventListener("click", (event) => {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      onManualScan();
+    });
+    headerActions.appendChild(scanButton);
+    collapseButton = doc.createElement("button");
+    collapseButton.type = "button";
+    collapseButton.id = COLLAPSE_ID;
+    collapseButton.className = "xhs-enhanced-goods-collapse";
+    collapseButton.addEventListener("click", (event) => {
+      if (event && typeof event.stopPropagation === "function") event.stopPropagation();
+      onToggleCollapse();
+    });
+    headerActions.appendChild(collapseButton);
+    header.appendChild(headerActions);
+    header.addEventListener("click", onToggleCollapse);
+    element.appendChild(header);
+    const body = doc.createElement("div");
+    body.className = "xhs-enhanced-goods-body";
+    element.appendChild(body);
+    const buttonRow = doc.createElement("div");
+    buttonRow.className = "xhs-enhanced-goods-row";
     downloadButton = doc.createElement("button");
     downloadButton.type = "button";
     downloadButton.id = DOWNLOAD_BUTTON_ID;
     downloadButton.className = "xhs-enhanced-goods-primary";
     downloadButton.textContent = "\u4E0B\u8F7D\u9AD8\u6E05\u56FE";
     downloadButton.addEventListener("click", onDownload);
-    buttonRow.appendChild(scanButton);
     buttonRow.appendChild(downloadButton);
-    element.appendChild(buttonRow);
+    body.appendChild(buttonRow);
     const formatLabel = doc.createElement("label");
     formatLabel.className = "xhs-enhanced-goods-field";
     formatLabel.setAttribute("for", FORMAT_ID);
@@ -2731,7 +2772,7 @@
     }
     formatSelect.addEventListener("change", onFormatChange);
     formatLabel.appendChild(formatSelect);
-    element.appendChild(formatLabel);
+    body.appendChild(formatLabel);
     const decorLabel = doc.createElement("label");
     decorLabel.className = "xhs-enhanced-goods-check";
     decorToggle = doc.createElement("input");
@@ -2740,7 +2781,7 @@
     decorToggle.addEventListener("change", onDecorationsToggle);
     decorLabel.appendChild(decorToggle);
     decorLabel.appendChild(doc.createTextNode("\u5305\u542B\u5934\u50CF/\u8868\u60C5\u7B49\u4FEE\u9970\u56FE"));
-    element.appendChild(decorLabel);
+    body.appendChild(decorLabel);
     const compressLabel = doc.createElement("label");
     compressLabel.className = "xhs-enhanced-goods-check";
     compressToggle = doc.createElement("input");
@@ -2750,7 +2791,7 @@
     compressToggle.addEventListener("change", onCompressToggle);
     compressLabel.appendChild(compressToggle);
     compressLabel.appendChild(doc.createTextNode("\u4E3B\u56FE / SKU \u56FE\u538B\u7F29\u5230 3MB \u4EE5\u5185"));
-    element.appendChild(compressLabel);
+    body.appendChild(compressLabel);
     const skuLabel = doc.createElement("label");
     skuLabel.className = "xhs-enhanced-goods-check";
     skuToggle = doc.createElement("input");
@@ -2760,18 +2801,18 @@
     skuToggle.addEventListener("change", onSkuToggle);
     skuLabel.appendChild(skuToggle);
     skuLabel.appendChild(doc.createTextNode("\u5305\u542B SKU \u89C4\u683C\u56FE\uFF08\u6BCF\u4E2A\u89C4\u683C\u5355\u72EC\u4E00\u5F20\uFF09"));
-    element.appendChild(skuLabel);
+    body.appendChild(skuLabel);
     countNode = doc.createElement("p");
     countNode.id = COUNT_ID;
     countNode.className = "xhs-enhanced-goods-count";
     countNode.textContent = COUNT_EMPTY;
-    element.appendChild(countNode);
+    body.appendChild(countNode);
     statusNode = doc.createElement("p");
     statusNode.id = STATUS_ID;
     statusNode.className = "xhs-enhanced-goods-status";
     statusNode.setAttribute("role", "status");
     statusNode.setAttribute("aria-live", "polite");
-    element.appendChild(statusNode);
+    body.appendChild(statusNode);
     return element;
   }
   function scheduleRescan() {
@@ -2801,6 +2842,7 @@
     removeGoodsPanel();
     panel = buildPanel();
     ROOT.document.body.appendChild(panel);
+    applyCollapsedState();
     installSkuNetworkHook();
     if (!skuMessageBound && typeof ROOT.addEventListener === "function") {
       ROOT.addEventListener("message", onSkuMessage);
@@ -2840,6 +2882,7 @@
     decorToggle = null;
     compressToggle = null;
     skuToggle = null;
+    collapseButton = null;
     pendingSkuResolve = null;
     currentImages = [];
     inFlight = false;
@@ -3995,17 +4038,23 @@
       #${BATCH_SCOPE_ID} button:focus-visible,#${BATCH_PROGRESS_ID}:focus-visible{outline:2px solid #fff;outline-offset:2px}
       #${BATCH_PROGRESS_ID}{position:fixed;top:226px;right:24px;z-index:2147483646;max-width:300px;padding:9px 13px;border-radius:8px;background:rgba(30,30,30,.93);color:#fff;font:13px/1.5 system-ui,sans-serif;pointer-events:none}
       #xhs-enhanced-goods-panel{position:fixed;right:20px;top:150px;z-index:2147483646;width:252px;padding:14px 14px 12px;border-radius:12px;background:rgba(30,30,30,.93);color:#fff;font:13px/1.5 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
-      .xhs-enhanced-goods-title{font-weight:700;font-size:14px;margin-bottom:8px}
+      .xhs-enhanced-goods-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:700;font-size:14px;margin-bottom:8px;cursor:pointer}
+      .xhs-enhanced-goods-header-actions{display:flex;align-items:center;gap:6px}
+      .xhs-enhanced-goods-collapse,.xhs-enhanced-goods-scan-icon{flex:0 0 auto;border:0;border-radius:6px;padding:1px 8px;background:rgba(255,255,255,.14);color:#fff;font:700 14px/1.4 system-ui,sans-serif;cursor:pointer}
+      .xhs-enhanced-goods-collapse:hover,.xhs-enhanced-goods-scan-icon:hover{background:rgba(255,255,255,.24)}
+      .xhs-enhanced-goods-collapse:focus-visible,.xhs-enhanced-goods-scan-icon:focus-visible{outline:2px solid #fff;outline-offset:2px}
+      #xhs-enhanced-goods-panel.xhs-enhanced-goods-collapsed{width:auto;min-width:0;padding:6px 10px}
+      .xhs-enhanced-goods-collapsed .xhs-enhanced-goods-body{display:none}
+      .xhs-enhanced-goods-collapsed .xhs-enhanced-goods-title{margin-bottom:0}
+      .xhs-enhanced-goods-collapsed .xhs-enhanced-goods-scan-icon{display:none}
       .xhs-enhanced-goods-row{display:flex;gap:8px;margin-bottom:10px}
-      #xhs-enhanced-goods-scan,#xhs-enhanced-goods-download{flex:1;border:0;border-radius:8px;padding:8px 10px;font:600 13px/1.4 system-ui,sans-serif;cursor:pointer;white-space:nowrap}
-      .xhs-enhanced-goods-secondary{background:rgba(255,255,255,.14);color:#fff}
-      .xhs-enhanced-goods-secondary:hover{background:rgba(255,255,255,.24)}
+      #xhs-enhanced-goods-download{flex:1;border:0;border-radius:8px;padding:8px 10px;font:600 13px/1.4 system-ui,sans-serif;cursor:pointer;white-space:nowrap}
       .xhs-enhanced-goods-primary{background:#ff2442;color:#fff}
       .xhs-enhanced-goods-primary:hover{background:#e61e3c}
-      #xhs-enhanced-goods-scan:disabled,#xhs-enhanced-goods-download:disabled{opacity:.55;cursor:default}
+      #xhs-enhanced-goods-download:disabled{opacity:.55;cursor:default}
       .xhs-enhanced-goods-field{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;color:rgba(255,255,255,.85)}
       .xhs-enhanced-goods-field select{background:rgba(255,255,255,.12);color:#fff;border:0;border-radius:6px;padding:5px 8px;font:13px/1.4 system-ui,sans-serif}
-      .xhs-enhanced-goods-field select:focus-visible,#xhs-enhanced-goods-scan:focus-visible,#xhs-enhanced-goods-download:focus-visible,.xhs-enhanced-goods-check input:focus-visible{outline:2px solid #fff;outline-offset:2px}
+      .xhs-enhanced-goods-field select:focus-visible,#xhs-enhanced-goods-download:focus-visible,.xhs-enhanced-goods-collapse:focus-visible,.xhs-enhanced-goods-scan-icon:focus-visible,.xhs-enhanced-goods-check input:focus-visible{outline:2px solid #fff;outline-offset:2px}
       .xhs-enhanced-goods-check{display:flex;align-items:center;gap:6px;color:rgba(255,255,255,.85);margin-bottom:8px;cursor:pointer}
       .xhs-enhanced-goods-count{color:#fff;font-weight:700;margin:2px 0 4px}
       .xhs-enhanced-goods-status{min-height:1.4em;color:rgba(255,255,255,.78);margin:0;word-break:break-all}
