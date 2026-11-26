@@ -92,6 +92,16 @@ async function saveState(patch) {
   await writeStore(stateStore(), LISTING_STATE_KEY, state);
 }
 
+// 一次上架的有效期；超时后即使状态还在也不能自动续跑，否则从草稿箱打开
+// 商品会被误当成上次未完成的流程接管。
+const RUN_TTL_MS = 30 * 60 * 1000;
+
+async function clearRunState() {
+  const store = stateStore();
+  if (!store || typeof store.remove !== 'function') return;
+  try { store.remove([LISTING_STATE_KEY, LISTING_ABORT_KEY]); } catch (_) { /* ignore */ }
+}
+
 async function checkAbort() {
   const flag = await readStore(stateStore(), LISTING_ABORT_KEY);
   if (flag && flag.stop) stopped = true;
@@ -147,6 +157,7 @@ function ensurePanel() {
   abort.addEventListener('click', async () => {
     stopped = true;
     await writeStore(stateStore(), LISTING_ABORT_KEY, { stop: true, at: Date.now() });
+    await clearRunState();
     setStatus('已中止，正在停止…');
   });
   panel.appendChild(abort);
@@ -175,23 +186,21 @@ function findByText(selector, text, root, exact = true) {
 function clickElement(el) {
   if (!el) return false;
   try {
-    // 部分控件（如详情图「上传图片」）只监听完整鼠标序列，单发 .click() 无效。
-    if (typeof el.dispatchEvent === 'function' && typeof MouseEvent === 'function') {
-      for (const type of ['mousedown', 'mouseup', 'click']) {
-        el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: windowRef() }));
-      }
-      return true;
-    }
     if (typeof el.click === 'function') { el.click(); return true; }
-    return false;
-  } catch (_) {
-    try { if (typeof el.click === 'function') { el.click(); return true; } } catch (_) {}
-    return false;
-  }
+    else el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    return true;
+  } catch (_) { return false; }
 }
 
-function windowRef() {
-  try { return ROOT && ROOT.window ? ROOT.window : globalThis; } catch (_) { return null; }
+// 仅用于详情图「上传图片」入口：该 span 需要完整鼠标序列，.click() 不生效。
+function clickWithMouseEvents(el) {
+  if (!el) return false;
+  try {
+    for (const type of ['mousedown', 'mouseup', 'click']) {
+      el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    }
+    return true;
+  } catch (_) { return false; }
 }
 
 function clickText(selector, text, root, exact = true) {
@@ -236,15 +245,23 @@ function pickOption(selectEl, label) {
   if (!selectEl) return Promise.resolve(false);
   return (async () => {
     clickElement(selectEl);
+    // 可搜索下拉里若残留了之前误填的文案，会把候选过滤成「暂无数据」。
+    const filterInput = all('input[type="text"]', selectEl)[0];
+    if (filterInput && filterInput.value) {
+      setInputValue(filterInput, '');
+      await delay(250);
+    }
     const option = await waitFor(() => {
-      const opts = all('.d-option');
+      // 页面上可能同时存在多个已展开的下拉；不同下拉用 .d-option 或
+      // .custom-option，两者都认，且只取可见且有文案的。
+      const opts = all('.d-option, .custom-option').filter(o => isVisible(o) && textOf(o));
       if (label) {
         const exact = opts.find(o => textOf(o) === label);
         if (exact) return exact;
         const partial = opts.find(o => textOf(o).includes(label));
         if (partial) return partial;
       }
-      return opts.find(o => textOf(o) && !/请选择/.test(textOf(o))) || null;
+      return opts.find(o => !/请选择/.test(textOf(o))) || null;
     }, 30000);
     if (!option) return false;
     clickElement(option);
@@ -486,16 +503,23 @@ async function selectFolderInPicker(folderName) {
 }
 
 async function selectImagesByPrefix(prefix, count, dialog) {
-  const images = all('img.card-image', dialog)
-    .filter(img => String(img.getAttribute('alt') || '').startsWith(prefix));
+  // 进入文件夹后抽屉 DOM 会被重渲染，传进来的 dialog 节点可能已失效，
+  // 这里重新取一次当前可见抽屉再查询图片卡片。
+  dialog = currentDialog() || dialog;
+  // 可选中的单位是整张卡片 .material-image-card，不是内部 img；点 img 无效。
+  const cards = all('.material-image-card', dialog).filter(card => {
+    const img = card.querySelector('img.card-image');
+    return img && String(img.getAttribute('alt') || '').startsWith(prefix);
+  });
   // 反复上架会在图片空间留下重名文件（多个 _01/_02…）。按序号去重，
   // 每个序号只取第一个（抽屉默认按上传时间降序，即最新那张），否则会
   // 选中三张 _01，导致不同规格拿到同一张图。
   const byOrdinal = new Map();
-  for (const img of images) {
-    const match = String(img.getAttribute('alt') || '').match(/_(\d+)\./);
+  for (const card of cards) {
+    const alt = String(card.querySelector('img.card-image').getAttribute('alt') || '');
+    const match = alt.match(/_(\d+)\./);
     const ordinal = match ? match[1] : null;
-    if (ordinal && !byOrdinal.has(ordinal)) byOrdinal.set(ordinal, img);
+    if (ordinal && !byOrdinal.has(ordinal)) byOrdinal.set(ordinal, card);
   }
   const chosen = Array.from(byOrdinal.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -509,7 +533,10 @@ async function selectImagesByPrefix(prefix, count, dialog) {
 }
 
 async function confirmPicker(dialog) {
-  const confirm = await waitFor(() => findByText('button', '确认', dialog), 30000);
+  const confirm = await waitFor(() => {
+    const d = currentDialog() || dialog;
+    return findByText('button', '确认', d);
+  }, 30000);
   if (!confirm) throw new Error('图片抽屉无确认按钮');
   clickElement(confirm);
 }
@@ -570,7 +597,7 @@ async function stepDetail() {
   const trigger = triggers.find(t => textOf(t).includes('上传图片')) || triggers[triggers.length - 1];
   if (!trigger) throw new Error('详情页图片没有上传入口');
   const leaf = all('*', trigger).find(el => !el.children.length && textOf(el).includes('上传图片'));
-  clickElement(leaf || trigger);
+  clickWithMouseEvents(leaf || trigger);
   const dialog = await selectFolderInPicker(state.folderName);
   const selected = await selectImagesByPrefix(DETAIL_PREFIX, payload.images.detail.length, dialog);
   if (!selected && payload.images.detail.length) throw new Error('没有选中任何详情图');
@@ -610,6 +637,39 @@ function columnIndex(headers, keyword) {
   return headers.findIndex(h => h.includes(keyword));
 }
 
+// 填价格与库存。抽成独立函数，保存草稿前再调一次，防止页面重渲染把值冲掉。
+async function fillPriceTable() {
+  const priceField = await waitFor(() => all('[data-create-field="价格及库存"]')[0], 60000);
+  if (!priceField) throw new Error('找不到价格及库存区域');
+  // 价格区有两个 table：吸顶表头（tbody 0 行）和真实数据行。
+  const table = await waitFor(() => all('table', priceField)
+    .find(t => all('tbody tr', t).length) || all('table', priceField)[0], 60000);
+  const headers = all('th', table).map(textOf);
+  const priceCol = columnIndex(headers, '售价');
+  const stockCol = columnIndex(headers, '库存');
+  const rows = all('tbody tr', table);
+  if (!rows.length) throw new Error('价格表没有 SKU 行');
+  // 多维规格时「价格及库存」由千帆按组合自动生成全部行，而 payload 只有
+  // 颜色层规格图；售价统一用对标商品展示价，库存 9999，不受 skus.length 限制。
+  const commonPrice = (payload.skus[0] && payload.skus[0].price) || '';
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let i = 0; i < rows.length; i += 1) {
+      const cells = all('td', rows[i]);
+      const price = commonPrice || (payload.skus[i] && payload.skus[i].price) || '';
+      if (priceCol >= 0 && cells[priceCol]) setInputValue(all('input', cells[priceCol])[0], price);
+      if (stockCol >= 0 && cells[stockCol]) setInputValue(all('input', cells[stockCol])[0], DEFAULT_INVENTORY);
+    }
+    await delay(400);
+    const filled = rows.every(row => {
+      const cells = all('td', row);
+      const p = priceCol >= 0 && cells[priceCol] ? all('input', cells[priceCol])[0] : null;
+      const s = stockCol >= 0 && cells[stockCol] ? all('input', cells[stockCol])[0] : null;
+      return (!p || p.value) && (!s || s.value);
+    });
+    if (filled) break;
+  }
+}
+
 async function stepPricing() {
   setStatus('正在填写价格与库存…');
   // 物流模板：未选时发货模式不展开，也没有库存列。
@@ -618,27 +678,7 @@ async function stepPricing() {
     await pickOption(logistics, '');
     await pace();
   }
-  const priceField = await waitFor(() => all('[data-create-field="价格及库存"]')[0], 60000);
-  if (!priceField) throw new Error('找不到价格及库存区域');
-  // 价格区有两个 table：一个是吸顶表头（tbody 0 行），一个才是真实数据行。
-  const table = await waitFor(() => all('table', priceField)
-    .find(t => all('tbody tr', t).length) || all('table', priceField)[0], 60000);
-  const headers = all('th', table).map(textOf);
-  const priceCol = columnIndex(headers, '售价');
-  const stockCol = columnIndex(headers, '库存');
-  const rows = all('tbody tr', table);
-  if (!rows.length) throw new Error('价格表没有 SKU 行');
-  // 多维规格时「价格及库存」由千帆按 颜色×尺码 自动生成全部组合行
-  // （如 3×10=30 行），而 payload 只有 3 个颜色层规格图。售价统一取对标
-  // 商品展示价，库存全部 9999，不能被 skus.length 限制。
-  const commonPrice = (payload.skus[0] && payload.skus[0].price) || '';
-  for (let i = 0; i < rows.length; i += 1) {
-    const cells = all('td', rows[i]);
-    const price = commonPrice || (payload.skus[i] && payload.skus[i].price) || '';
-    if (priceCol >= 0 && cells[priceCol]) setInputValue(all('input', cells[priceCol])[0], price);
-    if (stockCol >= 0 && cells[stockCol]) setInputValue(all('input', cells[stockCol])[0], DEFAULT_INVENTORY);
-    await delay(150);
-  }
+  await fillPriceTable();
   await pace();
   await saveState({ step: 'service' });
   return 'service';
@@ -651,7 +691,8 @@ async function fillRequiredFields() {
     const name = field.getAttribute('data-create-field') || '';
     if (/商品标题|商品规格|价格及库存|物流模板|发货模式|商品主图|详情页图片|售后|运费模板|物流类型/.test(name)) continue;
     const select = all('.d-select', field)[0];
-    if (select && !textOf(select).trim()) {
+    if (select) {
+      // 下拉框一律走选项选择；不能把标题塞进它内部搜索框（会把候选过滤光）。
       await pickOption(select, /品牌/.test(name) ? '无品牌' : '');
       await pace();
       continue;
@@ -691,6 +732,9 @@ async function stepService() {
 
 async function stepSubmit() {
   setStatus('正在保存草稿…');
+  // 保存前最后补一次，避免前面步骤的异步重渲染把必填项/价格行清空。
+  await fillRequiredFields();
+  await fillPriceTable();
   await pace();
   await clickTextWhenReady('button', '保存草稿', 60000);
   // 不能用「草稿」做条件——底部按钮本身就叫「保存草稿」，会立刻误判成功。
@@ -703,6 +747,7 @@ async function stepSubmit() {
   await saveState({ step: 'done' });
   setStatus('已提交商品，自动上架完成');
   appendLog('已提交');
+  await clearRunState();
   return 'done';
 }
 
@@ -733,6 +778,20 @@ async function run() {
       setStatus('没有找到上架数据，请回到商品页重新点击「一键上架」');
       return;
     }
+    // 关键安全门：状态是上次点击「一键上架」留下的。超时（如从草稿箱打开旧商品）
+    // 或非上架路由（草稿/编辑页）时绝不接管页面，也绝不能跳转过去。
+    const updatedAt = Number(state && state.updatedAt) || 0;
+    const path = String(ROOT.location && ROOT.location.pathname || '');
+    const onListingRoute = path === '/app-system/pictureSpace' || path === '/app-item/good/create';
+    if (!updatedAt || Date.now() - updatedAt > RUN_TTL_MS) {
+      appendLog('上架状态已过期，未自动运行');
+      await clearRunState();
+      return;
+    }
+    if (!onListingRoute) {
+      appendLog('非上架页面，未自动运行');
+      return;
+    }
     if (await checkAbort()) {
       setStatus('已中止');
       return;
@@ -741,7 +800,6 @@ async function run() {
     if (state.uploaded && Object.keys(state.uploaded).length) {
       appendLog('恢复进度：已上传 ' + Object.keys(state.uploaded).join('/'));
     }
-    // 背景可能在新标签页打开，也可能复用旧标签页：确保当前步骤在正确的页面上跑。
     const href = ROOT.location ? String(ROOT.location.href || '') : '';
     const pictureStep = step === 'folder' || step === 'upload';
     if (pictureStep && href.indexOf('/app-system/pictureSpace') < 0) {
@@ -775,6 +833,8 @@ async function run() {
   } catch (error) {
     setStatus('自动上架已停止：' + (error && error.message ? error.message : '未知错误'));
     appendLog('失败：' + (error && error.message ? error.message : '未知错误'));
+    // 失败是终态：清掉本次运行的状态，避免之后打开草稿箱又被接管。
+    await clearRunState();
   } finally {
     running = false;
   }

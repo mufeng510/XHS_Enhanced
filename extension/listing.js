@@ -373,6 +373,15 @@
     state = Object.assign({}, state || {}, patch, { updatedAt: Date.now() });
     await writeStore(stateStore(), LISTING_STATE_KEY, state);
   }
+  var RUN_TTL_MS = 30 * 60 * 1e3;
+  async function clearRunState() {
+    const store = stateStore();
+    if (!store || typeof store.remove !== "function") return;
+    try {
+      store.remove([LISTING_STATE_KEY, LISTING_ABORT_KEY]);
+    } catch (_) {
+    }
+  }
   async function checkAbort() {
     const flag = await readStore(stateStore(), LISTING_ABORT_KEY);
     if (flag && flag.stop) stopped = true;
@@ -423,6 +432,7 @@
     abort.addEventListener("click", async () => {
       stopped = true;
       await writeStore(stateStore(), LISTING_ABORT_KEY, { stop: true, at: Date.now() });
+      await clearRunState();
       setStatus("已中止，正在停止…");
     });
     panel.appendChild(abort);
@@ -449,33 +459,24 @@
   function clickElement(el) {
     if (!el) return false;
     try {
-      if (typeof el.dispatchEvent === "function" && typeof MouseEvent === "function") {
-        for (const type of ["mousedown", "mouseup", "click"]) {
-          el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: windowRef() }));
-        }
-        return true;
-      }
       if (typeof el.click === "function") {
         el.click();
         return true;
-      }
-      return false;
+      } else el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      return true;
     } catch (_) {
-      try {
-        if (typeof el.click === "function") {
-          el.click();
-          return true;
-        }
-      } catch (_2) {
-      }
       return false;
     }
   }
-  function windowRef() {
+  function clickWithMouseEvents(el) {
+    if (!el) return false;
     try {
-      return ROOT && ROOT.window ? ROOT.window : globalThis;
+      for (const type of ["mousedown", "mouseup", "click"]) {
+        el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      }
+      return true;
     } catch (_) {
-      return null;
+      return false;
     }
   }
   function clickText(selector, text, root, exact = true) {
@@ -518,15 +519,20 @@
     if (!selectEl) return Promise.resolve(false);
     return (async () => {
       clickElement(selectEl);
+      const filterInput = all('input[type="text"]', selectEl)[0];
+      if (filterInput && filterInput.value) {
+        setInputValue(filterInput, "");
+        await delay(250);
+      }
       const option = await waitFor(() => {
-        const opts = all(".d-option");
+        const opts = all(".d-option, .custom-option").filter((o) => isVisible(o) && textOf(o));
         if (label) {
           const exact = opts.find((o) => textOf(o) === label);
           if (exact) return exact;
           const partial = opts.find((o) => textOf(o).includes(label));
           if (partial) return partial;
         }
-        return opts.find((o) => textOf(o) && !/请选择/.test(textOf(o))) || null;
+        return opts.find((o) => !/请选择/.test(textOf(o))) || null;
       }, 3e4);
       if (!option) return false;
       clickElement(option);
@@ -741,12 +747,17 @@
     return dialog;
   }
   async function selectImagesByPrefix(prefix, count, dialog) {
-    const images = all("img.card-image", dialog).filter((img) => String(img.getAttribute("alt") || "").startsWith(prefix));
+    dialog = currentDialog() || dialog;
+    const cards = all(".material-image-card", dialog).filter((card) => {
+      const img = card.querySelector("img.card-image");
+      return img && String(img.getAttribute("alt") || "").startsWith(prefix);
+    });
     const byOrdinal = /* @__PURE__ */ new Map();
-    for (const img of images) {
-      const match = String(img.getAttribute("alt") || "").match(/_(\d+)\./);
+    for (const card of cards) {
+      const alt = String(card.querySelector("img.card-image").getAttribute("alt") || "");
+      const match = alt.match(/_(\d+)\./);
       const ordinal = match ? match[1] : null;
-      if (ordinal && !byOrdinal.has(ordinal)) byOrdinal.set(ordinal, img);
+      if (ordinal && !byOrdinal.has(ordinal)) byOrdinal.set(ordinal, card);
     }
     const chosen = Array.from(byOrdinal.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(0, Math.max(0, count)).map((entry) => entry[1]);
     for (const img of chosen) {
@@ -756,7 +767,10 @@
     return chosen.length;
   }
   async function confirmPicker(dialog) {
-    const confirm = await waitFor(() => findByText("button", "确认", dialog), 3e4);
+    const confirm = await waitFor(() => {
+      const d = currentDialog() || dialog;
+      return findByText("button", "确认", d);
+    }, 3e4);
     if (!confirm) throw new Error("图片抽屉无确认按钮");
     clickElement(confirm);
   }
@@ -815,7 +829,7 @@
     const trigger = triggers.find((t) => textOf(t).includes("上传图片")) || triggers[triggers.length - 1];
     if (!trigger) throw new Error("详情页图片没有上传入口");
     const leaf = all("*", trigger).find((el) => !el.children.length && textOf(el).includes("上传图片"));
-    clickElement(leaf || trigger);
+    clickWithMouseEvents(leaf || trigger);
     const dialog = await selectFolderInPicker(state.folderName);
     const selected = await selectImagesByPrefix(DETAIL_PREFIX, payload.images.detail.length, dialog);
     if (!selected && payload.images.detail.length) throw new Error("没有选中任何详情图");
@@ -849,13 +863,7 @@
   function columnIndex(headers, keyword) {
     return headers.findIndex((h) => h.includes(keyword));
   }
-  async function stepPricing() {
-    setStatus("正在填写价格与库存…");
-    const logistics = all('[data-create-field="物流模板"] .d-select')[0];
-    if (logistics && !/测试专用|内贸/.test(textOf(logistics))) {
-      await pickOption(logistics, "");
-      await pace();
-    }
+  async function fillPriceTable() {
     const priceField = await waitFor(() => all('[data-create-field="价格及库存"]')[0], 6e4);
     if (!priceField) throw new Error("找不到价格及库存区域");
     const table = await waitFor(() => all("table", priceField).find((t) => all("tbody tr", t).length) || all("table", priceField)[0], 6e4);
@@ -865,13 +873,31 @@
     const rows = all("tbody tr", table);
     if (!rows.length) throw new Error("价格表没有 SKU 行");
     const commonPrice = payload.skus[0] && payload.skus[0].price || "";
-    for (let i = 0; i < rows.length; i += 1) {
-      const cells = all("td", rows[i]);
-      const price = commonPrice || payload.skus[i] && payload.skus[i].price || "";
-      if (priceCol >= 0 && cells[priceCol]) setInputValue(all("input", cells[priceCol])[0], price);
-      if (stockCol >= 0 && cells[stockCol]) setInputValue(all("input", cells[stockCol])[0], DEFAULT_INVENTORY);
-      await delay(150);
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let i = 0; i < rows.length; i += 1) {
+        const cells = all("td", rows[i]);
+        const price = commonPrice || payload.skus[i] && payload.skus[i].price || "";
+        if (priceCol >= 0 && cells[priceCol]) setInputValue(all("input", cells[priceCol])[0], price);
+        if (stockCol >= 0 && cells[stockCol]) setInputValue(all("input", cells[stockCol])[0], DEFAULT_INVENTORY);
+      }
+      await delay(400);
+      const filled = rows.every((row) => {
+        const cells = all("td", row);
+        const p = priceCol >= 0 && cells[priceCol] ? all("input", cells[priceCol])[0] : null;
+        const s = stockCol >= 0 && cells[stockCol] ? all("input", cells[stockCol])[0] : null;
+        return (!p || p.value) && (!s || s.value);
+      });
+      if (filled) break;
     }
+  }
+  async function stepPricing() {
+    setStatus("正在填写价格与库存…");
+    const logistics = all('[data-create-field="物流模板"] .d-select')[0];
+    if (logistics && !/测试专用|内贸/.test(textOf(logistics))) {
+      await pickOption(logistics, "");
+      await pace();
+    }
+    await fillPriceTable();
     await pace();
     await saveState({ step: "service" });
     return "service";
@@ -882,7 +908,7 @@
       const name = field.getAttribute("data-create-field") || "";
       if (/商品标题|商品规格|价格及库存|物流模板|发货模式|商品主图|详情页图片|售后|运费模板|物流类型/.test(name)) continue;
       const select = all(".d-select", field)[0];
-      if (select && !textOf(select).trim()) {
+      if (select) {
         await pickOption(select, /品牌/.test(name) ? "无品牌" : "");
         await pace();
         continue;
@@ -920,6 +946,8 @@
   }
   async function stepSubmit() {
     setStatus("正在保存草稿…");
+    await fillRequiredFields();
+    await fillPriceTable();
     await pace();
     await clickTextWhenReady("button", "保存草稿", 6e4);
     const saved = await waitFor(() => textOf(doc().body).includes("保存成功"), 9e4, 300);
@@ -931,6 +959,7 @@
     await saveState({ step: "done" });
     setStatus("已提交商品，自动上架完成");
     appendLog("已提交");
+    await clearRunState();
     return "done";
   }
   var STEP_RUNNERS = {
@@ -955,6 +984,18 @@
       state = await readState();
       if (!payload) {
         setStatus("没有找到上架数据，请回到商品页重新点击「一键上架」");
+        return;
+      }
+      const updatedAt = Number(state && state.updatedAt) || 0;
+      const path = String(ROOT.location && ROOT.location.pathname || "");
+      const onListingRoute = path === "/app-system/pictureSpace" || path === "/app-item/good/create";
+      if (!updatedAt || Date.now() - updatedAt > RUN_TTL_MS) {
+        appendLog("上架状态已过期，未自动运行");
+        await clearRunState();
+        return;
+      }
+      if (!onListingRoute) {
+        appendLog("非上架页面，未自动运行");
         return;
       }
       if (await checkAbort()) {
@@ -996,6 +1037,7 @@
     } catch (error) {
       setStatus("自动上架已停止：" + (error && error.message ? error.message : "未知错误"));
       appendLog("失败：" + (error && error.message ? error.message : "未知错误"));
+      await clearRunState();
     } finally {
       running = false;
     }
