@@ -834,10 +834,7 @@
     const selected = await selectImagesByPrefix(SKU_PREFIX, payload.skus.length, dialog);
     if (!selected) throw new Error("没有选中任何 SKU 图");
     await confirmPicker(dialog);
-    const match = await waitFor(() => {
-      const d = currentDialog();
-      return d && textOf(d).includes("规格图匹配") ? d : null;
-    }, 6e4);
+    const match = await waitFor(() => all('[role="dialog"], .d-drawer').find((d) => isVisible(d) && textOf(d).includes("规格图匹配")) || null, 6e4);
     if (!match) throw new Error("规格图匹配弹窗未出现");
     const inputs = all('input[placeholder^="请输入规格值"]', match);
     for (let i = 0; i < inputs.length && i < payload.skus.length; i += 1) {
@@ -861,7 +858,7 @@
     }
     const priceField = await waitFor(() => all('[data-create-field="价格及库存"]')[0], 6e4);
     if (!priceField) throw new Error("找不到价格及库存区域");
-    const table = await waitFor(() => all("table", priceField)[0], 6e4);
+    const table = await waitFor(() => all("table", priceField).find((t) => all("tbody tr", t).length) || all("table", priceField)[0], 6e4);
     const headers = all("th", table).map(textOf);
     const priceCol = columnIndex(headers, "售价");
     const stockCol = columnIndex(headers, "库存");
