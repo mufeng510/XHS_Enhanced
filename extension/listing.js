@@ -542,6 +542,10 @@
   function setInputValue(input, value) {
     if (!input) return false;
     try {
+      try {
+        input.focus();
+      } catch (_) {
+      }
       const setter = Object.getOwnPropertyDescriptor(
         input.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
         "value"
@@ -550,6 +554,10 @@
       else input.value = String(value == null ? "" : value);
       input.dispatchEvent(new Event("input", { bubbles: true }));
       input.dispatchEvent(new Event("change", { bubbles: true }));
+      try {
+        input.blur();
+      } catch (_) {
+      }
       return true;
     } catch (_) {
       try {
@@ -747,11 +755,14 @@
     return dialog;
   }
   async function selectImagesByPrefix(prefix, count, dialog) {
-    dialog = currentDialog() || dialog;
-    const cards = all(".material-image-card", dialog).filter((card) => {
-      const img = card.querySelector("img.card-image");
-      return img && String(img.getAttribute("alt") || "").startsWith(prefix);
-    });
+    const cards = await waitFor(() => {
+      const d = currentDialog() || dialog;
+      const found = all(".material-image-card", d).filter((card) => {
+        const img = card.querySelector("img.card-image");
+        return img && String(img.getAttribute("alt") || "").startsWith(prefix);
+      });
+      return found.length ? found : null;
+    }, 3e4, 200) || [];
     const byOrdinal = /* @__PURE__ */ new Map();
     for (const card of cards) {
       const alt = String(card.querySelector("img.card-image").getAttribute("alt") || "");
@@ -950,12 +961,26 @@
     await fillPriceTable();
     await pace();
     await clickTextWhenReady("button", "保存草稿", 6e4);
-    const saved = await waitFor(() => textOf(doc().body).includes("保存成功"), 9e4, 300);
+    const saved = await waitFor(() => {
+      const body = textOf(doc().body);
+      if (/保存失败|提交失败|网络错误|保存异常|请完善信息/.test(body)) return null;
+      if (/草稿成功|保存成功|提交成功|已保存草稿/.test(body)) return true;
+      if (/\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ""))) return true;
+      return null;
+    }, 2e4, 300);
     if (!saved) throw new Error("保存草稿未得到确认");
     appendLog("草稿已保存");
     setStatus("正在提交商品（全自动）…");
     await pace();
     await clickTextWhenReady("button", "提交商品", 6e4);
+    const submitted = await waitFor(() => {
+      const b = textOf(doc().body);
+      if (/提交失败|保存失败|网络错误|售价不能/.test(b)) return null;
+      if (/提交成功|审核中|已提交/.test(b)) return true;
+      if (/\/app-item\/list/.test(String(ROOT.location && ROOT.location.href || ""))) return true;
+      return null;
+    }, 3e4, 400);
+    if (!submitted) throw new Error("提交商品未得到确认");
     await saveState({ step: "done" });
     setStatus("已提交商品，自动上架完成");
     appendLog("已提交");

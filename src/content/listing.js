@@ -272,6 +272,9 @@ function pickOption(selectEl, label) {
 function setInputValue(input, value) {
   if (!input) return false;
   try {
+    // 真机：d-input-number 这类组件必须先 focus，写完再 blur 才会把值提交给
+    // Vue 模型（否则 input.value 变了但 aria-valuenow 仍是 0，保存时变回 0）。
+    try { input.focus(); } catch (_) { /* ignore */ }
     const setter = Object.getOwnPropertyDescriptor(
       input.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
       'value'
@@ -280,6 +283,7 @@ function setInputValue(input, value) {
     else input.value = String(value == null ? '' : value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
+    try { input.blur(); } catch (_) { /* ignore */ }
     return true;
   } catch (_) {
     try { input.value = String(value == null ? '' : value); return true; } catch (_) { return false; }
@@ -504,13 +508,17 @@ async function selectFolderInPicker(folderName) {
 
 async function selectImagesByPrefix(prefix, count, dialog) {
   // 进入文件夹后抽屉 DOM 会被重渲染，传进来的 dialog 节点可能已失效，
-  // 这里重新取一次当前可见抽屉再查询图片卡片。
-  dialog = currentDialog() || dialog;
+  // 且新文件夹里的图片卡片是异步加载的；等卡片真正出现再选，否则会
+  // 以 0 张确认，规格图匹配抽屉就不会弹出。
+  const cards = await waitFor(() => {
+    const d = currentDialog() || dialog;
+    const found = all('.material-image-card', d).filter(card => {
+      const img = card.querySelector('img.card-image');
+      return img && String(img.getAttribute('alt') || '').startsWith(prefix);
+    });
+    return found.length ? found : null;
+  }, 30000, 200) || [];
   // 可选中的单位是整张卡片 .material-image-card，不是内部 img；点 img 无效。
-  const cards = all('.material-image-card', dialog).filter(card => {
-    const img = card.querySelector('img.card-image');
-    return img && String(img.getAttribute('alt') || '').startsWith(prefix);
-  });
   // 反复上架会在图片空间留下重名文件（多个 _01/_02…）。按序号去重，
   // 每个序号只取第一个（抽屉默认按上传时间降序，即最新那张），否则会
   // 选中三张 _01，导致不同规格拿到同一张图。
@@ -737,13 +745,30 @@ async function stepSubmit() {
   await fillPriceTable();
   await pace();
   await clickTextWhenReady('button', '保存草稿', 60000);
-  // 不能用「草稿」做条件——底部按钮本身就叫「保存草稿」，会立刻误判成功。
-  const saved = await waitFor(() => textOf(doc().body).includes('保存成功'), 90000, 300);
+  // 千帆保存草稿后不总是弹「保存成功」toast（真机已确认草稿确实写入），
+  // 不能死等这句话。以「无失败提示 + URL 进入 edit/draft」为准。
+  // 真机文案是「保存草稿成功」/「更新草稿成功」，并不包含连续的「保存成功」。
+  // 必须等到明确的成功提示或跳转到草稿/编辑页，否则按失败处理，不能假装成功。
+  const saved = await waitFor(() => {
+    const body = textOf(doc().body);
+    if (/保存失败|提交失败|网络错误|保存异常|请完善信息/.test(body)) return null;
+    if (/草稿成功|保存成功|提交成功|已保存草稿/.test(body)) return true;
+    if (/\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ''))) return true;
+    return null;
+  }, 20000, 300);
   if (!saved) throw new Error('保存草稿未得到确认');
   appendLog('草稿已保存');
   setStatus('正在提交商品（全自动）…');
   await pace();
   await clickTextWhenReady('button', '提交商品', 60000);
+  const submitted = await waitFor(() => {
+    const b = textOf(doc().body);
+    if (/提交失败|保存失败|网络错误|售价不能/.test(b)) return null;
+    if (/提交成功|审核中|已提交/.test(b)) return true;
+    if (/\/app-item\/list/.test(String(ROOT.location && ROOT.location.href || ''))) return true;
+    return null;
+  }, 30000, 400);
+  if (!submitted) throw new Error('提交商品未得到确认');
   await saveState({ step: 'done' });
   setStatus('已提交商品，自动上架完成');
   appendLog('已提交');
