@@ -66,7 +66,8 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - 真机补充踩坑（已修）：选图抽屉 `.d-drawer` 是 `position:fixed`，`offsetParent` 恒 null，必须用 `getClientRects()` 判断可见；发布页文件夹是虚拟树节点 `.d-virtual-tree-node-leaf`（非 li）；类目识别必须 `focus → input/change → blur`，且偶发漏首次事件（每 25s 重放最多 5 轮）；详情图新增入口要点内部「上传图片」span，用专用 `clickWithMouseEvents` 发完整鼠标序列（**不要**改全局 `clickElement`：图片卡片只认 `.click()`，改成完整事件会导致选图失效）；刷新发布页会让前端向导回第一步而 URL 不变（检测不到第二步字段就退回 create 重走）；步骤状态用 `storage.local`（session 刷新不可靠）。**重名文件坑**：反复测试留下多组 `S规格图_01/02/03`，按文件名排序取前 N 会取到多张 `_01`（同色图），`selectImagesByPrefix` 已按序号去重取最新一张。
 - 更多踩坑：规格图匹配抽屉弹出时选图抽屉仍可见，需按内容在所有可见容器中查找；价格区有吸顶表头 table（0 行）+ 数据 table，要取有行的那个。清理图片空间后重跑已确认三张规格图是橙/浅灰/深灰三张不同图。
 - 安全门：状态有 30 分钟 TTL，且只在 `/app-system/pictureSpace`、`/app-item/good/create` 两个路由自动续跑；失败/中止/完成都清状态，避免从草稿箱打开旧商品被误接管。
-- **硬阻塞**：保存草稿仍不成立。必填的搜索型下拉（材质成分、面料等）只能用可信点击选 `.d-checkbox-main` 提交，内容脚本的 `.click()`/合成鼠标/合成键盘事件都无效；`fillRequiredFields` 无法可靠填它们。价格行也偶发被重渲染清空（已加保存前重填+校验）。需要换方案或人工补这几个字段。
+- 数字输入框（`d-input-number`）必须 focus→写值→blur 才会提交模型，否则保存后变回 0；`setInputValue` 已加。成功文案是「保存草稿成功/更新草稿成功」，不含「保存成功」。
+- **硬阻塞**：保存草稿仍不成立。选图抽屉「进入文件夹」也必须可信点击，内容脚本点虚拟树节点无效，导致规格图步骤偶发 0 张确认。必填的搜索型下拉（材质成分、面料等）只能用可信点击选 `.d-checkbox-main` 提交，内容脚本的 `.click()`/合成鼠标/合成键盘事件都无效；`fillRequiredFields` 无法可靠填它们。价格行也偶发被重渲染清空（已加保存前重填+校验）。需要换方案或人工补这几个字段。
 - 验证状态：check + 单测 93/93 + harness 233 断言通过；真机已跑到点「保存草稿」，未出现「保存成功」，提交未执行。
 
 ## 批量下载笔记图片（M1/M2，2026-11-14 实测）
