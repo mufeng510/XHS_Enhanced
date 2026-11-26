@@ -133,12 +133,14 @@ test('collectGoodsImageEntries merges dom+text, filters, dedupes and keeps secti
 
 test('zip naming, entry naming, info text and mime extension mapping', () => {
   const api = load();
-  const name = api.buildGoodsZipFileName(new Date(2026, 10, 14, 15, 30), 12, '685d0fe3c16548001691655c');
-  assert.equal(name, '小红书商品高清图_685d0fe3c16548001691655c_20261114_1530_12张.zip');
-  const split = api.buildGoodsZipFileName(new Date(2026, 10, 14, 15, 30), 12, '685d0fe3c16548001691655c', 1, 2);
-  assert.equal(split, '小红书商品高清图_685d0fe3c16548001691655c_20261114_1530_12张_part2.zip');
-  const badDate = api.buildGoodsZipFileName('nope', 3, '');
-  assert.match(badDate, /^小红书商品高清图_unknown_\d{8}_\d{4}_3张\.zip$/);
+  const name = api.buildGoodsZipFileName(new Date(2026, 10, 14, 15, 30), '原创设计小羊玩偶');
+  assert.equal(name, '原创设计小羊玩偶-20261114_1530.zip');
+  const split = api.buildGoodsZipFileName(new Date(2026, 10, 14, 15, 30), '原创设计小羊玩偶', 1, 2);
+  assert.equal(split, '原创设计小羊玩偶-20261114_1530_part2.zip');
+  const unsafe = api.buildGoodsZipFileName(new Date(2026, 10, 14, 15, 30), 'a/b?c*d');
+  assert.equal(unsafe, 'a b c d-20261114_1530.zip');
+  const badDate = api.buildGoodsZipFileName('nope', '');
+  assert.match(badDate, /^商品-\d{8}_\d{4}\.zip$/);
   assert.equal(api.buildGoodsImageFileName(0, 'PNG'), '01.png');
   assert.equal(api.buildGoodsImageFileName(11, '.jpeg!'), '12.jpeg');
   assert.equal(api.buildGoodsImageFileName(2, '***'), '03.png');

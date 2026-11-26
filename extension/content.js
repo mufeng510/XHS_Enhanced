@@ -1887,11 +1887,11 @@
   function pad22(value) {
     return String(value).padStart(2, "0");
   }
-  function buildGoodsZipFileName(now, count, goodsId, partIndex = 0, partTotal = 1) {
+  function buildGoodsZipFileName(now, title, partIndex = 0, partTotal = 1) {
     const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
     const stamp = String(date.getFullYear()) + pad22(date.getMonth() + 1) + pad22(date.getDate()) + "_" + pad22(date.getHours()) + pad22(date.getMinutes());
-    const safeId = String(normalizeSpace(goodsId || "") || "unknown").replace(/[^0-9a-zA-Z_-]/g, "").slice(0, 32) || "unknown";
-    const base = `\u5C0F\u7EA2\u4E66\u5546\u54C1\u9AD8\u6E05\u56FE_${safeId}_${stamp}_${Number(count) || 0}\u5F20`;
+    const safeTitle = sanitizeFileName(title || "", "\u5546\u54C1", 60);
+    const base = `${safeTitle}-${stamp}`;
     return partTotal > 1 ? `${base}_part${partIndex + 1}.zip` : `${base}.zip`;
   }
   function buildGoodsImageFileName(index, ext, section) {
@@ -2539,14 +2539,13 @@
       }
       const finalEntries = assembled;
       const sectionSeq = { main: 0, detail: 0, sku: 0, other: 0 };
-      const skuSeqByName = /* @__PURE__ */ new Map();
       const skuManifest = [];
       const entries = finalEntries.map((entry) => {
         const section = entry.section === "main" || entry.section === "detail" || entry.section === "sku" ? entry.section : "other";
         if (section === "sku") {
           const skuName = entry.skuName || "\u89C4\u683C";
-          const seq2 = skuSeqByName.get(skuName) || 0;
-          skuSeqByName.set(skuName, seq2 + 1);
+          const seq2 = sectionSeq.sku || 0;
+          sectionSeq.sku = seq2 + 1;
           const name = buildGoodsSkuImageFileName(skuName, seq2, entry.ext);
           skuManifest.push({ name: skuName, file: name });
           return { name, bytes: entry.bytes };
@@ -2586,7 +2585,7 @@
         for (let partIndex = 0; partIndex < parts.length; partIndex += 1) {
           const zipBytes = buildZip(parts[partIndex], { now });
           const zipBlob = new Blob([zipBytes], { type: "application/zip" });
-          triggerCoverDownload(zipBlob, buildGoodsZipFileName(now, entries.length - 1, goodsId, partIndex, parts.length));
+          triggerCoverDownload(zipBlob, buildGoodsZipFileName(now, title, partIndex, parts.length));
         }
         setBusy(false);
         const details = [];

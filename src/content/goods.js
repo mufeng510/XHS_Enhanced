@@ -614,15 +614,15 @@ function startPacking(images, doc) {
     const finalEntries = assembled;
     // Per-section numbering: 主图_01.., 详情图_01.., SKU_<规格名>_01.., 其它_01..
     const sectionSeq = { main: 0, detail: 0, sku: 0, other: 0 };
-    const skuSeqByName = new Map();
     const skuManifest = [];
     const entries = finalEntries.map(entry => {
       const section = entry.section === 'main' || entry.section === 'detail' || entry.section === 'sku'
         ? entry.section : 'other';
       if (section === 'sku') {
         const skuName = entry.skuName || '规格';
-        const seq = skuSeqByName.get(skuName) || 0;
-        skuSeqByName.set(skuName, seq + 1);
+        // 每个 SKU 只有一张图：按 SKU 在列表中的顺序全局编号（01、02…），与主图一致。
+        const seq = sectionSeq.sku || 0;
+        sectionSeq.sku = seq + 1;
         const name = buildGoodsSkuImageFileName(skuName, seq, entry.ext);
         skuManifest.push({ name: skuName, file: name });
         return { name, bytes: entry.bytes };
@@ -654,7 +654,7 @@ function startPacking(images, doc) {
       for (let partIndex = 0; partIndex < parts.length; partIndex += 1) {
         const zipBytes = buildZip(parts[partIndex], { now });
         const zipBlob = new Blob([zipBytes], { type: 'application/zip' });
-        triggerCoverDownload(zipBlob, buildGoodsZipFileName(now, entries.length - 1, goodsId, partIndex, parts.length));
+        triggerCoverDownload(zipBlob, buildGoodsZipFileName(now, title, partIndex, parts.length));
       }
       setBusy(false);
       const details = [];

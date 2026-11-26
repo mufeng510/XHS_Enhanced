@@ -326,8 +326,8 @@ function pad2(value) {
   return String(value).padStart(2, '0');
 }
 
-// `小红书商品高清图_<goodsId>_YYYYMMDD_HHmm_<N>张.zip`；分卷时追加 `_partK`。
-export function buildGoodsZipFileName(now, count, goodsId, partIndex = 0, partTotal = 1) {
+// `<商品标题>-YYYYMMDD_HHmm.zip`；分卷时追加 `_partK`。标题走文件系统安全清洗。
+export function buildGoodsZipFileName(now, title, partIndex = 0, partTotal = 1) {
   // Duck-typed date check: callers may pass a Date from another realm (vm).
   const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
   const stamp = String(date.getFullYear())
@@ -336,8 +336,8 @@ export function buildGoodsZipFileName(now, count, goodsId, partIndex = 0, partTo
     + '_'
     + pad2(date.getHours())
     + pad2(date.getMinutes());
-  const safeId = String(normalizeSpace(goodsId || '') || 'unknown').replace(/[^0-9a-zA-Z_-]/g, '').slice(0, 32) || 'unknown';
-  const base = `小红书商品高清图_${safeId}_${stamp}_${Number(count) || 0}张`;
+  const safeTitle = sanitizeFileName(title || '', '商品', 60);
+  const base = `${safeTitle}-${stamp}`;
   return partTotal > 1 ? `${base}_part${partIndex + 1}.zip` : `${base}.zip`;
 }
 

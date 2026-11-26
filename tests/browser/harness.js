@@ -663,7 +663,7 @@
     assert(zipBlobs.length === 1, 'one zip produced for SKU download');
     const text = new TextDecoder().decode(await zipBlobs[0].arrayBuffer());
     assert(text.includes('SKU_原创红色小羊_01.jpg'), 'zip contains per-spec filename for red sheep');
-    assert(text.includes('SKU_原创白色小羊_01.jpg'), 'zip contains per-spec filename for white sheep');
+    assert(text.includes('SKU_原创白色小羊_02.jpg'), 'SKU files use global sequence numbers, not per-spec 01');
     assert(text.includes('SKU 规格：') && text.includes('原创红色小羊 → SKU_原创红色小羊_01.jpg'), 'info.txt maps each spec to its file');
 
     // SKU 开关关闭后不再抓取规格图，zip 里也不该出现 SKU_ 前缀文件。
@@ -744,7 +744,7 @@
     assert(status && /SKU 图 2 张/.test(status.textContent), 'DOM fallback yields both SKU specs', status ? status.textContent : '<none>');
     assert(zipBlobs.length === 1, 'one zip produced by DOM fallback');
     const text = new TextDecoder().decode(await zipBlobs[0].arrayBuffer());
-    assert(text.includes('SKU_红色款_01.jpg') && text.includes('SKU_蓝色款_01.jpg'), 'DOM fallback zip contains both per-spec files');
+    assert(text.includes('SKU_红色款_01.jpg') && text.includes('SKU_蓝色款_02.jpg'), 'DOM fallback zip contains both per-spec files with global sequence numbers');
     api.setTestRoute('/search_result');
     await checkpoint();
   }
