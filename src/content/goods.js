@@ -38,6 +38,13 @@ import {
 import { fetchBytes } from '../lib/remote.js';
 import { buildZip, splitZipEntries, MAX_ZIP_BYTES } from '../lib/zip.js';
 import { triggerCoverDownload } from '../lib/cover.js';
+import {
+  LISTING_PAYLOAD_KEY,
+  LISTING_START_MESSAGE,
+  buildListingPayload,
+  extractDisplayedPrice,
+  extractSkuPrices
+} from '../lib/listing.js';
 
 const ROOT = getRoot();
 
@@ -51,6 +58,7 @@ const DECOR_ID = 'xhs-enhanced-goods-decorations';
 const COMPRESS_ID = 'xhs-enhanced-goods-compress-main';
 const SKU_ID = 'xhs-enhanced-goods-sku';
 const COLLAPSE_ID = 'xhs-enhanced-goods-collapse';
+const AUTO_LIST_ID = 'xhs-enhanced-goods-auto-list';
 const COLLAPSED_CLASS = 'xhs-enhanced-goods-collapsed';
 // 页面「选规格」接口返回的 SKU 预览图通过注入的 main-world 钩子捕获。
 const SKU_HOOK_ATTR = 'data-xhs-enhanced-sku-hook';
@@ -70,6 +78,8 @@ let decorToggle = null;
 let compressToggle = null;
 let skuToggle = null;
 let collapseButton = null;
+let autoListButton = null;
+let lastVariantBody = '';
 // Collapse state lives at module scope so it survives SPA route changes that
 // destroy and rebuild the panel (but resets on a full page reload).
 let panelCollapsed = false;
@@ -362,6 +372,7 @@ function installSkuNetworkHook() {
 function onSkuMessage(event) {
   const data = event && event.data;
   if (!data || data.__xhsEnhancedSku !== true || typeof data.body !== 'string') return;
+  lastVariantBody = data.body; // 完整响应体：除预览图外还可能带各规格售价。
   if (!pendingSkuResolve) return;
   const resolve = pendingSkuResolve;
   pendingSkuResolve = null;
@@ -781,6 +792,70 @@ function onFormatChange() {
   setStatus('已切换格式：' + (formatSelect ? formatSelect.options[formatSelect.selectedIndex].textContent : formatMode));
 }
 
+// 一键上架：把当前扫描结果 + SKU 规格图 + 售价打包成 payload 交给千帆自动化。
+// SKU 图不在常驻 DOM，需现场展开规格面板；拿不到时仍可用主图/详情图先走流程。
+async function onAutoList() {
+  if (inFlight) return;
+  if (!currentImages.length) rescan(true);
+  const chromeApi = ROOT.chrome;
+  if (!chromeApi || !chromeApi.runtime || !chromeApi.storage) {
+    setStatus('当前环境不支持一键上架，请在扩展页面中使用');
+    return;
+  }
+  if (autoListButton) autoListButton.disabled = true;
+  setBusy(true);
+  setStatus('正在采集上架数据…');
+  try {
+    const mainUrls = currentImages.filter(item => (item.section || 'other') === 'main').map(item => item.url);
+    const detailUrls = currentImages.filter(item => (item.section || 'other') === 'detail').map(item => item.url);
+    let skuEntries = [];
+    if (skuEnabled) {
+      try { skuEntries = await collectSkuVariants(); } catch (_) { skuEntries = []; }
+    }
+    const variantPrices = extractSkuPrices(lastVariantBody);
+    const fallbackPrice = extractDisplayedPrice(ROOT.document ? ROOT.document.body.innerText : '');
+    const skus = skuEntries.map((entry, index) => ({
+      name: entry.skuName || '规格' + (index + 1),
+      url: entry.url,
+      price: variantPrices[index] || fallbackPrice
+    }));
+    const payload = buildListingPayload({
+      title: getGoodsTitleFromDocument(ROOT.document),
+      goodsId: getGoodsIdFromHref(ROOT.location ? ROOT.location.pathname : '') || 'goods',
+      pageUrl: ROOT.location ? String(ROOT.location.href || '') : '',
+      images: { main: mainUrls, detail: detailUrls },
+      skus,
+      fallbackPrice
+    });
+    if (!payload.images.main.length) {
+      setBusy(false);
+      if (autoListButton) autoListButton.disabled = false;
+      setStatus('未扫描到主图，无法上架');
+      return;
+    }
+    await new Promise(resolve => {
+      try { chromeApi.storage.local.set({ [LISTING_PAYLOAD_KEY]: payload }, resolve); }
+      catch (_) { resolve(); }
+    });
+    setStatus('已采集 ' + payload.images.main.length + ' 主图 / ' + payload.images.detail.length
+      + ' 详情图 / ' + payload.skus.length + ' SKU，正在打开千帆…');
+    try {
+      await chromeApi.runtime.sendMessage({ type: LISTING_START_MESSAGE });
+    } catch (_) {
+      setBusy(false);
+      if (autoListButton) autoListButton.disabled = false;
+      setStatus('无法打开千帆页面，请确认扩展已启用');
+      return;
+    }
+    setStatus('已打开千帆，自动上架已开始');
+  } catch (_) {
+    setStatus('采集上架数据失败');
+  } finally {
+    setBusy(false);
+    if (autoListButton) autoListButton.disabled = false;
+  }
+}
+
 function onManualScan() {
   setStatus('正在扫描…');
   rescan(false);
@@ -847,6 +922,17 @@ function buildPanel() {
   downloadButton.addEventListener('click', onDownload);
   buttonRow.appendChild(downloadButton);
   body.appendChild(buttonRow);
+
+  const listRow = doc.createElement('div');
+  listRow.className = 'xhs-enhanced-goods-row';
+  autoListButton = doc.createElement('button');
+  autoListButton.type = 'button';
+  autoListButton.id = AUTO_LIST_ID;
+  autoListButton.className = 'xhs-enhanced-goods-secondary';
+  autoListButton.textContent = '一键上架到千帆';
+  autoListButton.addEventListener('click', onAutoList);
+  listRow.appendChild(autoListButton);
+  body.appendChild(listRow);
 
   const formatLabel = doc.createElement('label');
   formatLabel.className = 'xhs-enhanced-goods-field';

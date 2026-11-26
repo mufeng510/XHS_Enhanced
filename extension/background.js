@@ -4,6 +4,39 @@
   var COLLECT_NOTE_VIA_TAB_MESSAGE = "xhs-enhanced:collect-note-via-tab";
   var COLLECT_NOTE_MESSAGE = "xhs-enhanced:collect-note";
 
+  // src/lib/zip.js
+  var MAX_ZIP_BYTES = 200 * 1024 * 1024;
+  var CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n += 1) {
+      let c = n;
+      for (let k = 0; k < 8; k += 1) {
+        c = c & 1 ? (3988292384 ^ c >>> 1) >>> 0 : c >>> 1;
+      }
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+
+  // src/lib/listing.js
+  var LISTING_STATE_KEY = "xhs-enhanced:listing-state";
+  var LISTING_START_MESSAGE = "xhs-enhanced:listing-start";
+  var ARK_PICTURE_SPACE_URL = "https://ark.xiaohongshu.com/app-system/pictureSpace";
+  var SKU_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+  var SKU_IMAGE_RATIOS = Object.freeze([[1, 1], [3, 4]]);
+  var LISTING_STEPS = Object.freeze([
+    "idle",
+    "folder",
+    "upload",
+    "create",
+    "detail",
+    "specs",
+    "pricing",
+    "service",
+    "submit",
+    "done"
+  ]);
+
   // src/background/index.js
   var MAX_BODY_BYTES = 32 * 1024 * 1024;
   var STATIC_EXACT_HOSTS = /* @__PURE__ */ new Set(["ci.xiaohongshu.com", "img.xiaohongshu.com", "qimg.xiaohongshu.com"]);
@@ -197,6 +230,12 @@
     if (!message) return void 0;
     if (message.type === FETCH_MESSAGE) {
       handleFetch(message, sender || {}).then(sendResponse, () => sendResponse({ ok: false, status: 0, error: "network" }));
+      return true;
+    }
+    if (message.type === LISTING_START_MESSAGE) {
+      const api = typeof chrome !== "undefined" ? chrome : null;
+      const reset = api && api.storage && api.storage.session && api.storage.session.set ? api.storage.session.set({ [LISTING_STATE_KEY]: { step: "folder", updatedAt: Date.now() } }) : Promise.resolve();
+      Promise.resolve(reset).then(() => api && api.tabs && api.tabs.create ? api.tabs.create({ url: ARK_PICTURE_SPACE_URL }) : null).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
       return true;
     }
     if (message.type === COLLECT_NOTE_VIA_TAB_MESSAGE) {

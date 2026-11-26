@@ -1,0 +1,97 @@
+'use strict';
+// Unit tests for the 千帆 auto-listing pure helpers. Loads the built bundle so
+// the tested code is exactly what ships (same seam as goods.test.cjs).
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+function load() {
+  const context = {
+    console,
+    location: { pathname: '/goods-detail/x', href: 'https://www.xiaohongshu.com/goods-detail/x' },
+    __XHS_ENHANCED_TEST_MODE__: true,
+    atob: value => Buffer.from(String(value), 'base64').toString('binary'),
+    btoa: value => Buffer.from(String(value), 'binary').toString('base64'),
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+    URL,
+    URLSearchParams
+  };
+  context.globalThis = context;
+  vm.runInNewContext(fs.readFileSync('extension/content.js', 'utf8'), context);
+  return context.__XHS_ENHANCED_TEST_API__;
+}
+
+test('buildListingTitle cuts brand prefix at the middle dot and caps at 60', () => {
+  const api = load();
+  assert.equal(api.buildListingTitle('MagicdollCraft·原创·可爱生肖羊挂件'), '原创·可爱生肖羊挂件');
+  assert.equal(api.buildListingTitle('无中间点的标题'), '无中间点的标题');
+  assert.equal(Array.from(api.buildListingTitle('长'.repeat(80))).length, 60);
+  assert.equal(api.buildListingTitle(''), '');
+});
+
+test('buildFolderName respects the 20-char limit and adds a timestamp only on collision', () => {
+  const api = load();
+  const now = new Date(2026, 10, 26, 13, 45);
+  assert.equal(api.buildFolderName('原创可爱生肖羊挂件', false, now), '原创可爱生肖羊挂件');
+  const long = api.buildFolderName('长'.repeat(40), false, now);
+  assert.equal(Array.from(long).length, 20);
+  const dup = api.buildFolderName('原创可爱生肖羊挂件', true, now);
+  assert.equal(dup, '原创可爱生肖羊挂件-11261345');
+  assert.ok(Array.from(dup).length <= 20);
+});
+
+test('listingStamp renders YYYYMMDD_HHmm', () => {
+  const api = load();
+  assert.equal(api.listingStamp(new Date(2026, 10, 26, 9, 5)), '20261126_0905');
+});
+
+test('extractDisplayedPrice prefers the deal price over the list price', () => {
+  const api = load();
+  assert.equal(api.extractDisplayedPrice('¥59.9\n到手价\n¥38.8'), '38.8');
+  assert.equal(api.extractDisplayedPrice('¥59.9 已售397'), '59.9');
+  assert.equal(api.extractDisplayedPrice(''), '');
+});
+
+test('extractSkuPrices tolerates missing fields and reads nested price keys', () => {
+  const api = load();
+  const body = JSON.stringify({
+    data: {
+      template_data: [
+        { contentE1: { variants: [{ value: '红色' }] }, headerV4: { previewImage: 'u1', price: '38.8' } },
+        { contentE1: { variants: [{ value: '白色' }] }, headerV4: { previewImage: 'u2' }, salePrice: 42.5 },
+        { contentE1: { variants: [{ value: '礼盒' }] }, headerV4: { previewImage: 'u3' } }
+      ]
+    }
+  });
+  assert.equal(JSON.stringify(api.extractSkuPrices(body)), JSON.stringify(['38.8', '42.5', null]));
+  assert.equal(JSON.stringify(api.extractSkuPrices('not json')), '[]');
+});
+
+test('buildListingPayload normalizes skus and falls back to the displayed price', () => {
+  const api = load();
+  const payload = api.buildListingPayload({
+    title: 'MagicdollCraft·原创·可爱生肖羊挂件',
+    goodsId: 'abc',
+    pageUrl: 'https://www.xiaohongshu.com/goods-detail/abc',
+    images: { main: ['m1', 'm2'], detail: ['d1'] },
+    skus: [{ name: '红色', url: 'u1', price: '' }, { name: '白色', url: 'u2', price: '42' }],
+    fallbackPrice: '38.8'
+  });
+  assert.equal(payload.title, '原创·可爱生肖羊挂件');
+  assert.deepEqual(payload.images.main, ['m1', 'm2']);
+  assert.equal(payload.skus[0].price, '38.8');
+  assert.equal(payload.skus[1].price, '42');
+  assert.equal(api.isListingPayload(payload), true);
+  assert.equal(api.isListingPayload({ title: 'x' }), false);
+});
+
+test('nextStep walks the listing step machine once', () => {
+  const api = load();
+  assert.equal(api.nextStep('folder'), 'upload');
+  assert.equal(api.nextStep('upload'), 'create');
+  assert.equal(api.nextStep('submit'), 'done');
+  assert.equal(api.nextStep('done'), 'done');
+});

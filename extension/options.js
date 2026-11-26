@@ -434,7 +434,7 @@
   }
   function libraryAccountOptionLabel(account) {
     const nickname = normalizeSpace(account.nickname);
-    const status = account.status && account.status !== "ok" ? "\uFF08" + account.status + "\uFF09" : "";
+    const status = account.status && account.status !== "ok" ? "（" + account.status + "）" : "";
     return "#" + account.id + (nickname ? " " + nickname : "") + status;
   }
 
@@ -499,18 +499,18 @@
     const raw = normalizeSpace(els.threshold ? els.threshold.value : "");
     const parsed = parseThreshold(raw);
     if (!parsed.ok) {
-      setPrefStatus(els.thresholdStatus, "\u70ED\u95E8\u9608\u503C\u9700\u4E3A\u975E\u8D1F\u6574\u6570\uFF08\u4F8B\u5982 100\uFF09\uFF0C\u672A\u4FDD\u5B58", true);
+      setPrefStatus(els.thresholdStatus, "热门阈值需为非负整数（例如 100），未保存", true);
       return;
     }
     const persisted = writeStoredThreshold(parsed.value).persisted;
-    setPrefStatus(els.thresholdStatus, persisted ? "\u5DF2\u4FDD\u5B58\uFF0C\u6240\u6709\u9875\u9762\u5373\u65F6\u751F\u6548" : "\u5DF2\u5E94\u7528\uFF0C\u4F46\u672A\u80FD\u6301\u4E45\u5316\uFF08\u5B58\u50A8\u4E0D\u53EF\u7528\uFF09", !persisted);
+    setPrefStatus(els.thresholdStatus, persisted ? "已保存，所有页面即时生效" : "已应用，但未能持久化（存储不可用）", !persisted);
   }
   function onLayoutChange() {
     const layout = els.layoutFlat && els.layoutFlat.checked ? "flat" : "notes";
     const result = writeStoredBatchLayout(layout);
     setPrefStatus(
       els.layoutStatus,
-      result.persisted ? result.value === "flat" ? "\u5DF2\u4FDD\u5B58\uFF1A\u5E73\u94FA\u5230\u540C\u4E00\u4E2A\u6587\u4EF6\u5939\uFF0C\u6240\u6709\u9875\u9762\u5373\u65F6\u751F\u6548" : "\u5DF2\u4FDD\u5B58\uFF1A\u6309\u7B14\u8BB0\u5EFA\u6587\u4EF6\u5939\uFF0C\u6240\u6709\u9875\u9762\u5373\u65F6\u751F\u6548" : "\u5DF2\u5E94\u7528\uFF0C\u4F46\u672A\u80FD\u6301\u4E45\u5316\uFF08\u5B58\u50A8\u4E0D\u53EF\u7528\uFF09",
+      result.persisted ? result.value === "flat" ? "已保存：平铺到同一个文件夹，所有页面即时生效" : "已保存：按笔记建文件夹，所有页面即时生效" : "已应用，但未能持久化（存储不可用）",
       !result.persisted
     );
   }
@@ -528,7 +528,7 @@
     els.account.textContent = "";
     const placeholder = document.createElement("option");
     placeholder.value = "";
-    placeholder.textContent = cfg.accountId ? "\u5DF2\u4FDD\u5B58\u8D26\u53F7 #" + cfg.accountId + "\uFF08\u70B9\u201C\u6D4B\u8BD5\u8FDE\u63A5\u201D\u91CD\u65B0\u53D1\u73B0\uFF09" : "\u70B9\u51FB\u201C\u6D4B\u8BD5\u8FDE\u63A5\u201D\u81EA\u52A8\u83B7\u53D6";
+    placeholder.textContent = cfg.accountId ? "已保存账号 #" + cfg.accountId + "（点“测试连接”重新发现）" : "点击“测试连接”自动获取";
     els.account.appendChild(placeholder);
     if (cfg.accountId) {
       const saved = document.createElement("option");
@@ -558,7 +558,7 @@
     if (!accounts.length) {
       const option = document.createElement("option");
       option.value = "";
-      option.textContent = "\u672A\u53D1\u73B0 PC \u7AEF\u8D26\u53F7\uFF0C\u8BF7\u5148\u5728\u5E73\u53F0\u7ED1\u5B9A";
+      option.textContent = "未发现 PC 端账号，请先在平台绑定";
       els.account.appendChild(option);
       return;
     }
@@ -569,27 +569,27 @@
   async function onTestConnection() {
     const form = readForm();
     if (!form.base.ok) {
-      showStatus("\u670D\u52A1\u5668\u5730\u5740\u9700\u4EE5 http:// \u6216 https:// \u5F00\u5934");
+      showStatus("服务器地址需以 http:// 或 https:// 开头");
       return;
     }
     if (!form.username || !form.password) {
-      showStatus("\u8BF7\u5148\u586B\u5199\u7528\u6237\u540D\u4E0E\u5BC6\u7801");
+      showStatus("请先填写用户名与密码");
       return;
     }
-    showStatus("\u6B63\u5728\u8BF7\u6C42\u6388\u6743\u5E76\u8FDE\u63A5\u5185\u5BB9\u5E93\u2026");
+    showStatus("正在请求授权并连接内容库…");
     const granted = await ensureHostPermission(form.base.value);
     if (!granted) {
-      showStatus("\u672A\u80FD\u83B7\u5F97\u8BE5\u670D\u52A1\u5668\u7684\u8BBF\u95EE\u6388\u6743\uFF08\u53EF\u5728\u6269\u5C55\u8BE6\u60C5\u9875\u201C\u6743\u9650\u201D\u4E2D\u5141\u8BB8\uFF09");
+      showStatus("未能获得该服务器的访问授权（可在扩展详情页“权限”中允许）");
       return;
     }
     if (!hasPrivilegedChannel()) {
-      showStatus("\u6269\u5C55\u65E0\u6CD5\u8BBF\u95EE\u540E\u53F0\u670D\u52A1\uFF0C\u8BF7\u91CD\u65B0\u52A0\u8F7D\u6269\u5C55");
+      showStatus("扩展无法访问后台服务，请重新加载扩展");
       return;
     }
-    showStatus("\u6B63\u5728\u8FDE\u63A5\u5185\u5BB9\u5E93\u2026");
+    showStatus("正在连接内容库…");
     const health = await checkLibraryHealth(form.base.value);
     if (!health.ok) {
-      showStatus("\u65E0\u6CD5\u8FDE\u63A5\u5185\u5BB9\u5E93\u670D\u52A1\uFF08\u672A\u4FDD\u5B58\uFF09");
+      showStatus("无法连接内容库服务（未保存）");
       return;
     }
     const login = await fetchJson({
@@ -598,29 +598,29 @@
       data: { username: form.username, password: form.password }
     });
     if (!login.ok || !login.json || !login.json.access_token) {
-      showStatus("\u5185\u5BB9\u5E93\u767B\u5F55\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7528\u6237\u540D\u4E0E\u5BC6\u7801\uFF08\u672A\u4FDD\u5B58\uFF09");
+      showStatus("内容库登录失败，请检查用户名与密码（未保存）");
       return;
     }
     const result = await fetchLibraryPcAccounts(String(login.json.access_token), form.base.value);
     if (!result.ok) {
-      showStatus("\u767B\u5F55\u6210\u529F\uFF0C\u4F46\u83B7\u53D6\u8D26\u53F7\u5217\u8868\u5931\u8D25\uFF08\u672A\u4FDD\u5B58\uFF09");
+      showStatus("登录成功，但获取账号列表失败（未保存）");
       return;
     }
     if (!result.accounts.length) {
-      showStatus("\u5185\u5BB9\u5E93\u672A\u53D1\u73B0\u53EF\u7528\u7684\u5C0F\u7EA2\u4E66 PC \u7AEF\u8D26\u53F7\uFF08\u672A\u4FDD\u5B58\uFF09");
+      showStatus("内容库未发现可用的小红书 PC 端账号（未保存）");
       return;
     }
     populateAccountSelect(result.accounts, readLibraryConfig().accountId);
     const picked = Number(els.account.value) || result.accounts[0].id;
     const persisted = writeLibrarySettings({ baseUrl: form.base.value, username: form.username, accountId: picked, password: form.password });
     if (login.json.refresh_token) writeSecret(LIBRARY_REFRESH_KEY, String(login.json.refresh_token));
-    showStatus("\u8FDE\u63A5\u6210\u529F\uFF0C\u5171\u53D1\u73B0 " + result.accounts.length + " \u4E2A\u8D26\u53F7" + (persisted ? "\uFF0C\u5DF2\u4FDD\u5B58" : "\uFF08\u4FDD\u5B58\u5931\u8D25\uFF09"));
+    showStatus("连接成功，共发现 " + result.accounts.length + " 个账号" + (persisted ? "，已保存" : "（保存失败）"));
   }
   async function onSave() {
     const thresholdRaw = normalizeSpace(els.threshold ? els.threshold.value : "100");
     const parsedThreshold = parseThreshold(thresholdRaw);
     if (!parsedThreshold.ok) {
-      showStatus("\u70ED\u95E8\u9608\u503C\u9700\u4E3A\u975E\u8D1F\u6574\u6570\uFF08\u4F8B\u5982 100\uFF09\uFF0C\u8BBE\u7F6E\u672A\u4FDD\u5B58");
+      showStatus("热门阈值需为非负整数（例如 100），设置未保存");
       return;
     }
     const thresholdPersisted = writeStoredThreshold(parsedThreshold.value).persisted;
@@ -628,13 +628,13 @@
     const prefsPersisted = thresholdPersisted && layoutPersisted;
     const form = readForm();
     if (!form.base.ok) {
-      showStatus("\u70ED\u95E8\u9608\u503C " + (prefsPersisted ? "\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u670D\u52A1\u5668\u5730\u5740\u9700\u4EE5 http:// \u6216 https:// \u5F00\u5934" : "\u672A\u80FD\u6301\u4E45\u5316\uFF0C\u4E14\u670D\u52A1\u5668\u5730\u5740\u9700\u4EE5 http:// \u6216 https:// \u5F00\u5934"));
+      showStatus("热门阈值 " + (prefsPersisted ? "已保存，但服务器地址需以 http:// 或 https:// 开头" : "未能持久化，且服务器地址需以 http:// 或 https:// 开头"));
       return;
     }
-    showStatus("\u6B63\u5728\u4FDD\u5B58\u2026");
+    showStatus("正在保存…");
     const granted = await ensureHostPermission(form.base.value);
     if (!granted) {
-      showStatus("\u504F\u597D\u8BBE\u7F6E" + (prefsPersisted ? "\u5DF2\u4FDD\u5B58" : "\u672A\u80FD\u6301\u4E45\u5316") + "\uFF1B\u672A\u80FD\u83B7\u5F97\u8BE5\u670D\u52A1\u5668\u7684\u8BBF\u95EE\u6388\u6743\uFF08\u53EF\u5728\u6269\u5C55\u8BE6\u60C5\u9875\u201C\u6743\u9650\u201D\u4E2D\u5141\u8BB8\uFF09");
+      showStatus("偏好设置" + (prefsPersisted ? "已保存" : "未能持久化") + "；未能获得该服务器的访问授权（可在扩展详情页“权限”中允许）");
       return;
     }
     const persisted = writeLibrarySettings({
@@ -644,7 +644,7 @@
       password: form.password
     });
     clearLibraryTokens();
-    showStatus(persisted ? prefsPersisted ? "\u5168\u90E8\u8BBE\u7F6E\u5DF2\u4FDD\u5B58" : "\u8BBE\u7F6E\u5DF2\u4FDD\u5B58\uFF0C\u4F46\u90E8\u5206\u504F\u597D\u672A\u80FD\u6301\u4E45\u5316" : "\u8BBE\u7F6E\u5DF2\u5E94\u7528\uFF0C\u4F46\u672A\u80FD\u6301\u4E45\u5316");
+    showStatus(persisted ? prefsPersisted ? "全部设置已保存" : "设置已保存，但部分偏好未能持久化" : "设置已应用，但未能持久化");
   }
   async function onClear() {
     const previous = readLibraryConfig();
@@ -660,7 +660,7 @@
     }
     fillForm();
     updateHttpWarning();
-    showStatus("\u5DF2\u6E05\u9664\u5185\u5BB9\u5E93\u8BBE\u7F6E" + (pattern ? revoked ? "\uFF0C\u5E76\u64A4\u9500\u4E86\u8BE5\u670D\u52A1\u5668\u7684\u6388\u6743" : "\uFF08\u6388\u6743\u672A\u64A4\u9500\u6216\u672A\u6388\u4E88\uFF09" : ""));
+    showStatus("已清除内容库设置" + (pattern ? revoked ? "，并撤销了该服务器的授权" : "（授权未撤销或未授予）" : ""));
   }
   if (els.base && els.user && els.password && els.account && els.test && els.save && els.status) {
     ready.then(() => {

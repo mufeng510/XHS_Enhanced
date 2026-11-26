@@ -55,6 +55,14 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - 单测 `tests/unit/goods.test.cjs`（vm 加载 content.js 的 test seam 纯函数）；harness 增加 `goodsDetailDownload` 用例（面板渲染/扫描过滤/修饰图开关/下载完成/离开路由移除）。
 - **已知边界**：分区识别只依赖少量字面量类名，真实页面（2026-11-17）实测有效；其余布局变体未覆盖。img/qimg.xiaohongshu.com 若校验 Referer 仍可能 403（DNR 未扩展到这两个主机，约束：static-check 断言恰好两条规则）。
 
+## 千帆自动上架（开发中，2026-11-26）
+
+- 需求与真机侦察记录：`docs/design-auto-list.md`。goods 面板「一键上架到千帆」采集 payload → 后台打开 `ark.xiaohongshu.com/app-system/pictureSpace` → 新 content script `src/content/listing.js`（`extension/listing.js`，manifest 第二个 content_scripts 入口）按步骤机驱动。static-check 已改为断言 2 个入口；构建加 `charset:'utf8'`（否则中文选项文案被转义成 `\uXXXX`，marker 断言失败）。
+- ark 表单的稳定锚点：字段容器 `[data-create-field="…"]`；图片抽屉 `img.card-image[alt]`（按上传文件名前缀选图，绕开默认「按上传时间降序」乱序）；SKU 规格图匹配弹窗输入框 `input[placeholder^="请输入规格值"]`；价格表列由 `th` 文案定位（选中物流模板后才出现「库存」列）；运费模板选项 `.d-option` + 文案。文件夹名 input `maxlength=20`；商品标题上限 60。
+- 用户确认的规则：运费模板「全国严谨基础包邮」、开售时间「不设置，手工上架开售」、库存 9999；同名文件夹才追加 `-MMDDHHmm`；标题在 `·` 处截断丢品牌首段；全自动提交（无确认闸门），但保留中止按钮 + 异常即停。
+- 售价来源：`/toc/variant` 完整响应优先（钩子已把整个 body 存在 `lastVariantBody`），页面展示的「到手价」兜底；`extractSkuPrices` 做深度容忍搜索。真机该接口响应样本尚未抓到（网络捕获占用标签页），需用 harness mock + 真机再确认字段。
+- 验证状态：check + 单测 90/90 + harness 233 断言通过；**真机端到端未跑**（需用户手动 Reload 扩展后才能加载新 manifest/bundle）。
+
 ## 批量下载笔记图片（M1/M2，2026-11-14 实测）
 
 需求文档与设计稿：`docs/design-batch-download.md`。在 Feed 卡片注入复选框，底部居中批量栏：`已选 N · 全选已加载 · 连续勾选 · 清空 · 范围(封面|内图|全部) · 下载已选`。

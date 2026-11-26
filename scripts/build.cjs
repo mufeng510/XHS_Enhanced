@@ -20,6 +20,8 @@ const shared = {
   target: ['chrome110', 'edge110'],
   logLevel: 'warning',
   // Readable output: this project ships reviewable source, not minified blobs.
+  // utf8 keeps Chinese UI literals (option labels) legible in the bundle.
+  charset: 'utf8',
   minify: false,
   legalComments: 'none',
   sourcemap: false
@@ -27,6 +29,7 @@ const shared = {
 
 const builds = [
   { entryPoints: [path.join(root, 'src/content/index.js')], outfile: path.join(root, 'extension/content.js') },
+  { entryPoints: [path.join(root, 'src/content/listing.js')], outfile: path.join(root, 'extension/listing.js') },
   { entryPoints: [path.join(root, 'src/options/options.js')], outfile: path.join(root, 'extension/options.js') },
   { entryPoints: [path.join(root, 'src/background/index.js')], outfile: path.join(root, 'extension/background.js') }
 ];

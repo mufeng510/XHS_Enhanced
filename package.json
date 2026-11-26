@@ -28,7 +28,7 @@
   "scripts": {
     "build": "node scripts/build.cjs",
     "check": "node scripts/build.cjs && node scripts/static-check.cjs",
-    "test:unit": "node --test --test-isolation=none tests/unit/extension.test.cjs tests/unit/background.test.cjs tests/unit/zip.test.cjs tests/unit/note-detail.test.cjs tests/unit/goods.test.cjs",
+    "test:unit": "node --test --test-isolation=none tests/unit/extension.test.cjs tests/unit/background.test.cjs tests/unit/zip.test.cjs tests/unit/note-detail.test.cjs tests/unit/goods.test.cjs tests/unit/listing.test.cjs",
     "test:browser": "node scripts/run-browser-tests.cjs",
     "test:browser:unix": "bash scripts/run-browser-tests.sh",
     "test": "npm run check && npm run test:unit && npm run test:browser",

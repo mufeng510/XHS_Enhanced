@@ -1391,7 +1391,7 @@
   function buildBatchZipFileName(now, count, partIndex = 0, partTotal = 1) {
     const date = asValidDate(now);
     const stamp = String(date.getFullYear()) + pad2(date.getMonth() + 1) + pad2(date.getDate()) + "_" + pad2(date.getHours()) + pad2(date.getMinutes());
-    const base = `XHS\u7B14\u8BB0_${stamp}_${Number(count) || 0}\u7BC7`;
+    const base = `XHS笔记_${stamp}_${Number(count) || 0}篇`;
     return partTotal > 1 ? `${base}_part${partIndex + 1}.zip` : `${base}.zip`;
   }
   function buildNoteFolderName(index, noteId, title) {
@@ -1409,7 +1409,7 @@
   function buildImageFileName(order, ext, isCover = false) {
     const seq = pad2((Number(order) || 0) + 1);
     const safeExt = sanitizeFileName(String(ext || "jpg").replace(/^\.+/, ""), "jpg", 8).toLowerCase();
-    return `${seq}${isCover ? "_\u5C01\u9762" : ""}.${safeExt}`;
+    return `${seq}${isCover ? "_封面" : ""}.${safeExt}`;
   }
   function splitZipEntries(entries, maxBytes = MAX_ZIP_BYTES) {
     const limit = Number(maxBytes) > 0 ? Number(maxBytes) : MAX_ZIP_BYTES;
@@ -1647,7 +1647,7 @@
   var TRAILING_JUNK_RE = /(?:[.,;:!?>)]+|&[a-z#0-9]+;)$/i;
   var URL_TEXT_RE = /https?:\/\/[^\s"'<>()\\]+/g;
   var GOODS_SECTIONS = Object.freeze(["main", "detail", "sku", "other"]);
-  var GOODS_SECTION_LABELS = Object.freeze({ main: "\u4E3B\u56FE", detail: "\u8BE6\u60C5\u56FE", sku: "SKU \u56FE", other: "\u5176\u5B83" });
+  var GOODS_SECTION_LABELS = Object.freeze({ main: "主图", detail: "详情图", sku: "SKU 图", other: "其它" });
   var SECTION_DETAIL_SELECTOR = '[class*="graphic-detail"]';
   var SECTION_MAIN_SELECTOR = '[class*="layout-swiper"], [class*="layout-slide"], [class*="swiper"], [class*="scroll-x"], [class*="carousel-container"], [class*="carousel-image"], [class*="swiper-area"]';
   var DOCUMENT_POSITION_FOLLOWING = 4;
@@ -1857,11 +1857,11 @@
     return order.map((key) => bestByKey.get(key));
   }
   var GOODS_FORMAT_MODES = Object.freeze([
-    { value: "png", label: "\u9AD8\u6E05 PNG" },
-    { value: "original", label: "\u539F\u59CB\u683C\u5F0F" },
+    { value: "png", label: "高清 PNG" },
+    { value: "original", label: "原始格式" },
     { value: "jpeg", label: "JPEG q90" }
   ]);
-  var GOODS_FORMAT_LABELS = Object.freeze({ png: "\u9AD8\u6E05 PNG\uFF08imageView2/2/format/png\uFF09", original: "\u539F\u59CB\u683C\u5F0F\uFF08\u4E0D\u6539\u5199\u53C2\u6570\uFF09", jpeg: "JPEG q90\uFF08imageView2/2/format/jpeg/q/90\uFF09" });
+  var GOODS_FORMAT_LABELS = Object.freeze({ png: "高清 PNG（imageView2/2/format/png）", original: "原始格式（不改写参数）", jpeg: "JPEG q90（imageView2/2/format/jpeg/q/90）" });
   function toHDGoodsUrl(url, mode) {
     const search = mode === "original" ? "" : mode === "jpeg" ? "?imageView2/2/format/jpeg/q/90" : "?imageView2/2/format/png";
     try {
@@ -1890,68 +1890,68 @@
   function buildGoodsZipFileName(now, title, partIndex = 0, partTotal = 1) {
     const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
     const stamp = String(date.getFullYear()) + pad22(date.getMonth() + 1) + pad22(date.getDate()) + "_" + pad22(date.getHours()) + pad22(date.getMinutes());
-    const safeTitle = sanitizeFileName(title || "", "\u5546\u54C1", 60);
+    const safeTitle = sanitizeFileName(title || "", "商品", 60);
     const base = `${safeTitle}-${stamp}`;
     return partTotal > 1 ? `${base}_part${partIndex + 1}.zip` : `${base}.zip`;
   }
   function buildGoodsImageFileName(index, ext, section) {
     const seq = String((Number(index) || 0) + 1).padStart(2, "0");
     const safeExt = String(ext || "png").replace(/[^a-z0-9]/gi, "").toLowerCase() || "png";
-    const prefix = section === "main" ? "\u4E3B\u56FE" : section === "detail" ? "\u8BE6\u60C5\u56FE" : section ? "\u5176\u5B83" : "";
+    const prefix = section === "main" ? "主图" : section === "detail" ? "详情图" : section ? "其它" : "";
     return prefix ? `${prefix}_${seq}.${safeExt}` : `${seq}.${safeExt}`;
   }
   function buildGoodsSkuImageFileName(skuName, index, ext) {
     const seq = String((Number(index) || 0) + 1).padStart(2, "0");
     const safeExt = String(ext || "jpg").replace(/[^a-z0-9]/gi, "").toLowerCase() || "jpg";
-    const safeName = sanitizeFileName(skuName || "", "\u89C4\u683C", 40) || "\u89C4\u683C";
+    const safeName = sanitizeFileName(skuName || "", "规格", 40) || "规格";
     return `SKU_${safeName}_${seq}.${safeExt}`;
   }
   function buildGoodsInfoText(meta) {
     const m = meta || {};
     const lines = [
-      "\u5C0F\u7EA2\u4E66\u5546\u54C1\u9AD8\u6E05\u56FE",
-      "\u5546\u54C1\u94FE\u63A5\uFF1A" + (m.pageUrl || ""),
-      "\u5546\u54C1 ID\uFF1A" + (m.goodsId || ""),
-      "\u5546\u54C1\u6807\u9898\uFF1A" + (m.title || ""),
-      "\u626B\u63CF\u65F6\u95F4\uFF1A" + (m.scannedAt || ""),
-      "\u56FE\u7247\u6570\u91CF\uFF1A" + (Number(m.count) || 0),
-      "\u9AD8\u6E05\u683C\u5F0F\uFF1A" + (GOODS_FORMAT_LABELS[m.mode] || m.mode || ""),
-      "\u6765\u6E90\uFF1A\u5C0F\u7EA2\u4E66\u5546\u54C1\u8BE6\u60C5\u9875\uFF08\u7531\u201C\u5C0F\u7EA2\u4E66\u7F51\u9875\u7248\u589E\u5F3A\u201D\u6269\u5C55\u6279\u91CF\u5BFC\u51FA\uFF09"
+      "小红书商品高清图",
+      "商品链接：" + (m.pageUrl || ""),
+      "商品 ID：" + (m.goodsId || ""),
+      "商品标题：" + (m.title || ""),
+      "扫描时间：" + (m.scannedAt || ""),
+      "图片数量：" + (Number(m.count) || 0),
+      "高清格式：" + (GOODS_FORMAT_LABELS[m.mode] || m.mode || ""),
+      "来源：小红书商品详情页（由“小红书网页版增强”扩展批量导出）"
     ];
     const sections = m.sections && typeof m.sections === "object" ? m.sections : null;
     if (sections) {
       const parts = [];
       for (const section of ["main", "detail", "sku", "other"]) {
         const n = Number(sections[section]) || 0;
-        if (n > 0) parts.push(GOODS_SECTION_LABELS[section] + " " + n + " \u5F20");
+        if (n > 0) parts.push(GOODS_SECTION_LABELS[section] + " " + n + " 张");
       }
       if (parts.length) {
-        const at = lines.findIndex((line) => line.indexOf("\u56FE\u7247\u6570\u91CF\uFF1A") === 0);
-        lines.splice(at + 1, 0, "\u5206\u533A\uFF1A" + parts.join("\uFF0C"));
+        const at = lines.findIndex((line) => line.indexOf("图片数量：") === 0);
+        lines.splice(at + 1, 0, "分区：" + parts.join("，"));
       }
     }
     const skus = Array.isArray(m.skus) ? m.skus : null;
     if (skus && skus.length) {
-      const sourceAt = lines.findIndex((line) => line.indexOf("\u6765\u6E90\uFF1A") === 0);
-      const skuLines = ["SKU \u89C4\u683C\uFF1A"];
+      const sourceAt = lines.findIndex((line) => line.indexOf("来源：") === 0);
+      const skuLines = ["SKU 规格："];
       for (const sku of skus) {
-        skuLines.push("  " + String(sku && sku.name || "") + " \u2192 " + String(sku && sku.file || ""));
+        skuLines.push("  " + String(sku && sku.name || "") + " → " + String(sku && sku.file || ""));
       }
       lines.splice(sourceAt >= 0 ? sourceAt : lines.length, 0, ...skuLines);
     }
     const addCompressLine = (label, meta2) => {
       if (!meta2 || typeof meta2 !== "object") return;
-      const pieces = [label + "\u538B\u7F29\uFF1A" + (meta2.enabled ? "\u5F00\u542F\uFF08\u76EE\u6807 \u22643MB\uFF09" : "\u5173\u95ED")];
-      if (Number(meta2.compressed) > 0) pieces.push("\u5DF2\u538B\u7F29 " + Number(meta2.compressed) + " \u5F20");
-      if (Number(meta2.oversize) > 0) pieces.push("\u4ECD\u8D85\u8FC7 3MB " + Number(meta2.oversize) + " \u5F20");
-      if (Number(meta2.failed) > 0) pieces.push("\u65E0\u6CD5\u89E3\u7801 " + Number(meta2.failed) + " \u5F20\uFF08\u4FDD\u7559\u539F\u56FE\uFF09");
-      lines.splice(lines.length - 1, 0, pieces.join("\uFF0C"));
+      const pieces = [label + "压缩：" + (meta2.enabled ? "开启（目标 ≤3MB）" : "关闭")];
+      if (Number(meta2.compressed) > 0) pieces.push("已压缩 " + Number(meta2.compressed) + " 张");
+      if (Number(meta2.oversize) > 0) pieces.push("仍超过 3MB " + Number(meta2.oversize) + " 张");
+      if (Number(meta2.failed) > 0) pieces.push("无法解码 " + Number(meta2.failed) + " 张（保留原图）");
+      lines.splice(lines.length - 1, 0, pieces.join("，"));
     };
-    addCompressLine("\u4E3B\u56FE", m.compressMain);
-    addCompressLine("SKU \u56FE", m.compressSku);
+    addCompressLine("主图", m.compressMain);
+    addCompressLine("SKU 图", m.compressSku);
     const stitched = Number(m.stitched) || 0;
     if (stitched > 0) {
-      lines.splice(lines.length - 1, 0, "\u8BE6\u60C5\u56FE\u62FC\u63A5\uFF1A" + stitched + " \u7EC4\uFF08\u4E0A\u4E0B\u5207\u7247\u65E0\u635F\u8FD8\u539F\u4E3A\u6574\u5F20 PNG\uFF09");
+      lines.splice(lines.length - 1, 0, "详情图拼接：" + stitched + " 组（上下切片无损还原为整张 PNG）");
     }
     return lines.join("\n") + "\n";
   }
@@ -1966,6 +1966,134 @@
     }
   }
 
+  // src/lib/listing.js
+  var LISTING_PAYLOAD_KEY = "xhs-enhanced:listing-payload";
+  var LISTING_STATE_KEY = "xhs-enhanced:listing-state";
+  var LISTING_START_MESSAGE = "xhs-enhanced:listing-start";
+  var ARK_PICTURE_SPACE_URL = "https://ark.xiaohongshu.com/app-system/pictureSpace";
+  var ARK_CREATE_URL = "https://ark.xiaohongshu.com/app-item/good/create";
+  var SHIPPING_TEMPLATE = "全国严谨基础包邮";
+  var SALE_TIME_LABEL = "不设置，手工上架开售";
+  var DEFAULT_INVENTORY = "9999";
+  var TITLE_MAX = 60;
+  var FOLDER_NAME_MAX = 20;
+  var SKU_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+  var SKU_IMAGE_RATIOS = Object.freeze([[1, 1], [3, 4]]);
+  var LISTING_STEPS = Object.freeze([
+    "idle",
+    "folder",
+    "upload",
+    "create",
+    "detail",
+    "specs",
+    "pricing",
+    "service",
+    "submit",
+    "done"
+  ]);
+  function pad23(value) {
+    return String(value).padStart(2, "0");
+  }
+  function listingStamp(now) {
+    const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
+    return String(date.getFullYear()) + pad23(date.getMonth() + 1) + pad23(date.getDate()) + "_" + pad23(date.getHours()) + pad23(date.getMinutes());
+  }
+  function buildListingTitle(rawTitle, maxLength = TITLE_MAX) {
+    const text = normalizeSpace(rawTitle || "");
+    const parts = text.split("·");
+    const core = parts.length > 1 ? parts.slice(1).join("·").trim() : text;
+    const cleaned = core || text;
+    const chars = Array.from(cleaned);
+    const limit = Math.max(1, Number(maxLength) || TITLE_MAX);
+    return chars.length > limit ? chars.slice(0, limit).join("") : cleaned;
+  }
+  function buildFolderName(title, exists, now) {
+    const base = sanitizeFileName(title || "", "商品", FOLDER_NAME_MAX);
+    if (!exists) return Array.from(base).slice(0, FOLDER_NAME_MAX).join("");
+    const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
+    const suffix = "-" + pad23(date.getMonth() + 1) + pad23(date.getDate()) + pad23(date.getHours()) + pad23(date.getMinutes());
+    const room = FOLDER_NAME_MAX - suffix.length;
+    return Array.from(base).slice(0, Math.max(1, room)).join("") + suffix;
+  }
+  function findPriceDeep(value, depth = 0) {
+    if (value == null || depth > 4) return null;
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) return String(value);
+    if (typeof value === "string") {
+      const m = value.match(/^\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)\s*$/);
+      return m ? m[1] : null;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const hit = findPriceDeep(item, depth + 1);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    if (typeof value === "object") {
+      const preferred = ["price", "salePrice", "minPrice", "priceText", "salePriceText", "promoPrice", "finalPrice"];
+      for (const key of preferred) {
+        if (Object.prototype.hasOwnProperty.call(value, key)) {
+          const hit = findPriceDeep(value[key], depth + 1);
+          if (hit) return hit;
+        }
+      }
+      for (const key of Object.keys(value)) {
+        const hit = findPriceDeep(value[key], depth + 1);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+  function extractSkuPrices(body) {
+    let data;
+    try {
+      data = JSON.parse(String(body || ""));
+    } catch (_) {
+      return [];
+    }
+    const templates = data && data.data && data.data.template_data;
+    if (!Array.isArray(templates)) return [];
+    return templates.map((item) => findPriceDeep(item));
+  }
+  function extractDisplayedPrice(text) {
+    const str = String(text || "");
+    const deal = str.match(/到手价\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)/);
+    if (deal) return deal[1];
+    const any = str.match(/[¥￥]\s*(\d+(?:\.\d{1,2})?)/);
+    return any ? any[1] : "";
+  }
+  function buildListingPayload(input) {
+    const src = input || {};
+    const title = buildListingTitle(src.title);
+    const rawSkus = Array.isArray(src.skus) ? src.skus : [];
+    const fallback = normalizeSpace(src.fallbackPrice || "");
+    const skus = rawSkus.map((sku, index) => ({
+      name: normalizeSpace(sku && sku.name) || "规格" + (index + 1),
+      url: String(sku && sku.url || ""),
+      price: normalizeSpace(sku && sku.price) || fallback
+    }));
+    return {
+      title,
+      goodsId: String(src.goodsId || ""),
+      pageUrl: String(src.pageUrl || ""),
+      images: {
+        main: (src.images && Array.isArray(src.images.main) ? src.images.main : []).slice(),
+        detail: (src.images && Array.isArray(src.images.detail) ? src.images.detail : []).slice()
+      },
+      skus,
+      capturedAt: Date.now()
+    };
+  }
+  function isListingPayload(value) {
+    if (!value || typeof value !== "object") return false;
+    return Array.isArray(value.images) === false && Boolean(value.images && Array.isArray(value.images.main) && Array.isArray(value.images.detail)) && Array.isArray(value.skus) && typeof value.title === "string";
+  }
+  function nextStep(step) {
+    const index = LISTING_STEPS.indexOf(step);
+    if (index < 0 || index >= LISTING_STEPS.length - 1) return "done";
+    return LISTING_STEPS[index + 1];
+  }
+
   // src/content/goods.js
   var ROOT = getRoot();
   var PANEL_ID = "xhs-enhanced-goods-panel";
@@ -1978,13 +2106,14 @@
   var COMPRESS_ID = "xhs-enhanced-goods-compress-main";
   var SKU_ID = "xhs-enhanced-goods-sku";
   var COLLAPSE_ID = "xhs-enhanced-goods-collapse";
+  var AUTO_LIST_ID = "xhs-enhanced-goods-auto-list";
   var COLLAPSED_CLASS = "xhs-enhanced-goods-collapsed";
   var SKU_HOOK_ATTR = "data-xhs-enhanced-sku-hook";
   var SKU_MSG = "xhs-enhanced:sku-variant-data";
-  var TITLE_TEXT = "\u{1F4F7} \u5546\u54C1\u9AD8\u6E05\u56FE\u4E0B\u8F7D";
-  var COUNT_EMPTY = "\u672A\u626B\u63CF";
-  var COUNT_NONE = "\u672A\u53D1\u73B0\u5C0F\u7EA2\u4E66\u5546\u54C1\u56FE\u7247";
-  var COUNT_FOUND_PREFIX = "\u53D1\u73B0\u9AD8\u6E05\u56FE\u7247\uFF1A";
+  var TITLE_TEXT = "📷 商品高清图下载";
+  var COUNT_EMPTY = "未扫描";
+  var COUNT_NONE = "未发现小红书商品图片";
+  var COUNT_FOUND_PREFIX = "发现高清图片：";
   var panel = null;
   var countNode = null;
   var statusNode = null;
@@ -1995,6 +2124,8 @@
   var compressToggle = null;
   var skuToggle = null;
   var collapseButton = null;
+  var autoListButton = null;
+  var lastVariantBody = "";
   var panelCollapsed = false;
   var pendingSkuResolve = null;
   var skuMessageBound = false;
@@ -2033,25 +2164,25 @@
       const n = counts[section] || 0;
       if (n > 0) parts.push(GOODS_SECTION_LABELS[section] + " " + n);
     }
-    return parts.join(" \xB7 ");
+    return parts.join(" · ");
   }
   function updateCountLabel() {
     if (!countNode || !countNode.isConnected) return;
-    countNode.textContent = currentImages.length ? COUNT_FOUND_PREFIX + formatSectionCounts(countGoodsSections(currentImages)) + " \u5F20" : COUNT_NONE;
+    countNode.textContent = currentImages.length ? COUNT_FOUND_PREFIX + formatSectionCounts(countGoodsSections(currentImages)) + " 张" : COUNT_NONE;
   }
   function setBusy(busy) {
     inFlight = busy;
     if (scanButton) scanButton.disabled = busy;
     if (downloadButton) downloadButton.disabled = busy;
-    if (downloadButton) downloadButton.textContent = busy ? "\u4E0B\u8F7D\u4E2D\u2026" : "\u4E0B\u8F7D\u9AD8\u6E05\u56FE";
+    if (downloadButton) downloadButton.textContent = busy ? "下载中…" : "下载高清图";
   }
   function applyCollapsedState() {
     if (!panel || !panel.isConnected) return;
     panel.classList.toggle(COLLAPSED_CLASS, panelCollapsed);
     if (collapseButton) {
-      collapseButton.textContent = panelCollapsed ? "\uFF0B" : "\u2212";
-      collapseButton.title = panelCollapsed ? "\u5C55\u5F00\u9762\u677F" : "\u6536\u8D77\u9762\u677F";
-      collapseButton.setAttribute("aria-label", panelCollapsed ? "\u5C55\u5F00\u9762\u677F" : "\u6536\u8D77\u9762\u677F");
+      collapseButton.textContent = panelCollapsed ? "＋" : "−";
+      collapseButton.title = panelCollapsed ? "展开面板" : "收起面板";
+      collapseButton.setAttribute("aria-label", panelCollapsed ? "展开面板" : "收起面板");
       collapseButton.setAttribute("aria-expanded", String(!panelCollapsed));
     }
   }
@@ -2099,7 +2230,7 @@
     if (!doc) return 0;
     currentImages = computeImages(doc, { includeDecorations });
     updateCountLabel();
-    if (!silent) setStatus(currentImages.length ? "\u626B\u63CF\u5B8C\u6210\uFF1A" + currentImages.length + " \u5F20" : COUNT_NONE);
+    if (!silent) setStatus(currentImages.length ? "扫描完成：" + currentImages.length + " 张" : COUNT_NONE);
     return currentImages.length;
   }
   function extForImage(bytes, contentType, url) {
@@ -2279,6 +2410,7 @@
   function onSkuMessage(event) {
     const data = event && event.data;
     if (!data || data.__xhsEnhancedSku !== true || typeof data.body !== "string") return;
+    lastVariantBody = data.body;
     if (!pendingSkuResolve) return;
     const resolve = pendingSkuResolve;
     pendingSkuResolve = null;
@@ -2358,17 +2490,17 @@
     return entries;
   }
   var SKU_STATIC_LABELS = /* @__PURE__ */ new Set([
-    "\u6570\u91CF",
-    "\u52A0\u5165\u8D2D\u7269\u8F66",
-    "\u7ACB\u5373\u8D2D\u4E70",
-    "\u989C\u8272\u5206\u7C7B",
-    "\u89C4\u683C",
-    "\u5DF2\u9009",
-    "\u9009\u62E9\u89C4\u683C",
-    "\u8FD0\u8D39",
-    "7\u5929\u65E0\u7406\u7531\u9000\u8D27",
-    "\u6781\u901F\u9000\u6B3E",
-    "\u665A\u53D1\u5FC5\u8D54"
+    "数量",
+    "加入购物车",
+    "立即购买",
+    "颜色分类",
+    "规格",
+    "已选",
+    "选择规格",
+    "运费",
+    "7天无理由退货",
+    "极速退款",
+    "晚发必赔"
   ]);
   function skuPreviewSrc(doc) {
     const img = doc.querySelector('img[data-action="zoom"]');
@@ -2461,7 +2593,7 @@
     const finish = (images) => {
       if (!images.length) {
         setBusy(false);
-        setStatus(COUNT_NONE + "\uFF0C\u8BF7\u5148\u626B\u63CF");
+        setStatus(COUNT_NONE + "，请先扫描");
         return;
       }
       startPacking(images, doc);
@@ -2471,10 +2603,10 @@
       return;
     }
     setBusy(true);
-    setStatus("\u6B63\u5728\u8BFB\u53D6 SKU \u89C4\u683C\u56FE\u2026");
+    setStatus("正在读取 SKU 规格图…");
     collectSkuVariants().then((skuEntries) => {
       const images = base.concat(skuEntries);
-      if (skuEntries.length) setStatus("\u5DF2\u8BFB\u53D6 " + skuEntries.length + " \u4E2A SKU \u89C4\u683C\uFF0C\u5F00\u59CB\u4E0B\u8F7D\u2026");
+      if (skuEntries.length) setStatus("已读取 " + skuEntries.length + " 个 SKU 规格，开始下载…");
       finish(images);
     }).catch(() => finish(base));
   }
@@ -2487,7 +2619,7 @@
     let done = 0;
     let failed = 0;
     setBusy(true);
-    setStatus("\u6B63\u5728\u4E0B\u8F7D 0/" + total + "\u2026");
+    setStatus("正在下载 0/" + total + "…");
     mapWithConcurrencyLocal(images, 3, (item, index) => {
       const url = item.url || item;
       const section = item.section || "other";
@@ -2499,16 +2631,16 @@
           if (hd !== url) {
             return fetchBytes(url, { timeout: 3e4 }).then((retry) => {
               done += 1;
-              setStatus("\u6B63\u5728\u4E0B\u8F7D " + done + "/" + total + "\u2026");
+              setStatus("正在下载 " + done + "/" + total + "…");
               return packEntry(url, retry, section, skuName);
             });
           }
           done += 1;
-          setStatus("\u6B63\u5728\u4E0B\u8F7D " + done + "/" + total + "\u2026");
+          setStatus("正在下载 " + done + "/" + total + "…");
           return packEntry(url, null, section, skuName);
         }
         done += 1;
-        setStatus("\u6B63\u5728\u4E0B\u8F7D " + done + "/" + total + "\u2026");
+        setStatus("正在下载 " + done + "/" + total + "…");
         return packEntry(url, res, section, skuName);
       });
     }).then(async (packed) => {
@@ -2519,7 +2651,7 @@
       }
       if (!fetched.length) {
         setBusy(false);
-        setStatus("\u5168\u90E8 " + total + " \u5F20\u56FE\u7247\u4E0B\u8F7D\u5931\u8D25");
+        setStatus("全部 " + total + " 张图片下载失败");
         return;
       }
       let stitchedCount = 0;
@@ -2543,7 +2675,7 @@
       const entries = finalEntries.map((entry) => {
         const section = entry.section === "main" || entry.section === "detail" || entry.section === "sku" ? entry.section : "other";
         if (section === "sku") {
-          const skuName = entry.skuName || "\u89C4\u683C";
+          const skuName = entry.skuName || "规格";
           const seq2 = sectionSeq.sku || 0;
           sectionSeq.sku = seq2 + 1;
           const name = buildGoodsSkuImageFileName(skuName, seq2, entry.ext);
@@ -2576,8 +2708,8 @@
         compressMain: mainStats,
         compressSku: skuStats
       });
-      entries.unshift({ name: "00_\u5546\u54C1\u4FE1\u606F.txt", bytes: utf8Bytes(info) });
-      setStatus("\u6B63\u5728\u6253\u5305 " + entries.length + " \u4E2A\u6587\u4EF6\u2026");
+      entries.unshift({ name: "00_商品信息.txt", bytes: utf8Bytes(info) });
+      setStatus("正在打包 " + entries.length + " 个文件…");
       const now = /* @__PURE__ */ new Date();
       try {
         const totalBytes = entries.reduce((sum, entry) => sum + (entry.bytes ? entry.bytes.length : 0), 0);
@@ -2589,22 +2721,22 @@
         }
         setBusy(false);
         const details = [];
-        if (failed) details.push("\u5931\u8D25 " + failed + " \u5F20");
+        if (failed) details.push("失败 " + failed + " 张");
         const skuCount = finalEntries.filter((entry) => entry.section === "sku").length;
-        if (skuCount > 0) details.push("SKU \u56FE " + skuCount + " \u5F20");
-        if (stitchedCount > 0) details.push("\u8BE6\u60C5\u56FE\u62FC\u63A5 " + stitchedCount + " \u7EC4");
-        if (mainStats.compressed > 0) details.push("\u4E3B\u56FE\u5DF2\u538B\u7F29 " + mainStats.compressed + " \u5F20");
-        if (skuStats.compressed > 0) details.push("SKU \u56FE\u5DF2\u538B\u7F29 " + skuStats.compressed + " \u5F20");
-        if (mainStats.oversize > 0) details.push("\u4E3B\u56FE " + mainStats.oversize + " \u5F20\u4ECD\u8D85\u8FC7 3MB");
-        if (skuStats.oversize > 0) details.push("SKU \u56FE " + skuStats.oversize + " \u5F20\u4ECD\u8D85\u8FC7 3MB");
-        setStatus("\u5DF2\u4E0B\u8F7D " + (entries.length - 1) + " \u5F20\u56FE\u7247" + (details.length ? "\uFF08" + details.join("\uFF1B") + "\uFF09" : "") + "\uFF08zip \u5DF2\u4FDD\u5B58\uFF09");
+        if (skuCount > 0) details.push("SKU 图 " + skuCount + " 张");
+        if (stitchedCount > 0) details.push("详情图拼接 " + stitchedCount + " 组");
+        if (mainStats.compressed > 0) details.push("主图已压缩 " + mainStats.compressed + " 张");
+        if (skuStats.compressed > 0) details.push("SKU 图已压缩 " + skuStats.compressed + " 张");
+        if (mainStats.oversize > 0) details.push("主图 " + mainStats.oversize + " 张仍超过 3MB");
+        if (skuStats.oversize > 0) details.push("SKU 图 " + skuStats.oversize + " 张仍超过 3MB");
+        setStatus("已下载 " + (entries.length - 1) + " 张图片" + (details.length ? "（" + details.join("；") + "）" : "") + "（zip 已保存）");
       } catch (_) {
         setBusy(false);
-        setStatus("\u6253\u5305\u4E0B\u8F7D\u5931\u8D25");
+        setStatus("打包下载失败");
       }
     }, () => {
       setBusy(false);
-      setStatus("\u4E0B\u8F7D\u5931\u8D25");
+      setStatus("下载失败");
     });
   }
   async function stitchDetailGroup(entries) {
@@ -2687,23 +2819,90 @@
   function onDecorationsToggle() {
     includeDecorations = Boolean(decorToggle && decorToggle.checked);
     rescan(true);
-    setStatus(includeDecorations ? "\u5DF2\u5305\u542B\u5934\u50CF/\u8868\u60C5\u7B49\u4FEE\u9970\u56FE" : "\u5DF2\u6392\u9664\u5934\u50CF/\u8868\u60C5\u7B49\u4FEE\u9970\u56FE");
+    setStatus(includeDecorations ? "已包含头像/表情等修饰图" : "已排除头像/表情等修饰图");
   }
   function onCompressToggle() {
     compressMainEnabled = Boolean(compressToggle && compressToggle.checked);
-    setStatus(compressMainEnabled ? "\u4E3B\u56FE\u5C06\u538B\u7F29\u5230 3MB \u4EE5\u5185" : "\u4E3B\u56FE\u4E0D\u538B\u7F29\uFF08\u4FDD\u7559\u539F\u59CB\u5B57\u8282\uFF09");
+    setStatus(compressMainEnabled ? "主图将压缩到 3MB 以内" : "主图不压缩（保留原始字节）");
   }
   function onSkuToggle() {
     skuEnabled = Boolean(skuToggle && skuToggle.checked);
-    setStatus(skuEnabled ? "\u5C06\u6293\u53D6 SKU \u89C4\u683C\u56FE\uFF08\u4E0B\u8F7D\u65F6\u5C55\u5F00\u89C4\u683C\u9762\u677F\uFF09" : "\u4E0D\u6293\u53D6 SKU \u89C4\u683C\u56FE");
+    setStatus(skuEnabled ? "将抓取 SKU 规格图（下载时展开规格面板）" : "不抓取 SKU 规格图");
   }
   function onFormatChange() {
     formatMode = formatSelect ? formatSelect.value : "png";
     if (formatMode !== "png" && formatMode !== "original" && formatMode !== "jpeg") formatMode = "png";
-    setStatus("\u5DF2\u5207\u6362\u683C\u5F0F\uFF1A" + (formatSelect ? formatSelect.options[formatSelect.selectedIndex].textContent : formatMode));
+    setStatus("已切换格式：" + (formatSelect ? formatSelect.options[formatSelect.selectedIndex].textContent : formatMode));
+  }
+  async function onAutoList() {
+    if (inFlight) return;
+    if (!currentImages.length) rescan(true);
+    const chromeApi = ROOT.chrome;
+    if (!chromeApi || !chromeApi.runtime || !chromeApi.storage) {
+      setStatus("当前环境不支持一键上架，请在扩展页面中使用");
+      return;
+    }
+    if (autoListButton) autoListButton.disabled = true;
+    setBusy(true);
+    setStatus("正在采集上架数据…");
+    try {
+      const mainUrls = currentImages.filter((item) => (item.section || "other") === "main").map((item) => item.url);
+      const detailUrls = currentImages.filter((item) => (item.section || "other") === "detail").map((item) => item.url);
+      let skuEntries = [];
+      if (skuEnabled) {
+        try {
+          skuEntries = await collectSkuVariants();
+        } catch (_) {
+          skuEntries = [];
+        }
+      }
+      const variantPrices = extractSkuPrices(lastVariantBody);
+      const fallbackPrice = extractDisplayedPrice(ROOT.document ? ROOT.document.body.innerText : "");
+      const skus = skuEntries.map((entry, index) => ({
+        name: entry.skuName || "规格" + (index + 1),
+        url: entry.url,
+        price: variantPrices[index] || fallbackPrice
+      }));
+      const payload = buildListingPayload({
+        title: getGoodsTitleFromDocument(ROOT.document),
+        goodsId: getGoodsIdFromHref(ROOT.location ? ROOT.location.pathname : "") || "goods",
+        pageUrl: ROOT.location ? String(ROOT.location.href || "") : "",
+        images: { main: mainUrls, detail: detailUrls },
+        skus,
+        fallbackPrice
+      });
+      if (!payload.images.main.length) {
+        setBusy(false);
+        if (autoListButton) autoListButton.disabled = false;
+        setStatus("未扫描到主图，无法上架");
+        return;
+      }
+      await new Promise((resolve) => {
+        try {
+          chromeApi.storage.local.set({ [LISTING_PAYLOAD_KEY]: payload }, resolve);
+        } catch (_) {
+          resolve();
+        }
+      });
+      setStatus("已采集 " + payload.images.main.length + " 主图 / " + payload.images.detail.length + " 详情图 / " + payload.skus.length + " SKU，正在打开千帆…");
+      try {
+        await chromeApi.runtime.sendMessage({ type: LISTING_START_MESSAGE });
+      } catch (_) {
+        setBusy(false);
+        if (autoListButton) autoListButton.disabled = false;
+        setStatus("无法打开千帆页面，请确认扩展已启用");
+        return;
+      }
+      setStatus("已打开千帆，自动上架已开始");
+    } catch (_) {
+      setStatus("采集上架数据失败");
+    } finally {
+      setBusy(false);
+      if (autoListButton) autoListButton.disabled = false;
+    }
   }
   function onManualScan() {
-    setStatus("\u6B63\u5728\u626B\u63CF\u2026");
+    setStatus("正在扫描…");
     rescan(false);
   }
   function buildPanel() {
@@ -2711,7 +2910,7 @@
     const element = doc.createElement("div");
     element.id = PANEL_ID;
     element.setAttribute("role", "complementary");
-    element.setAttribute("aria-label", "\u5C0F\u7EA2\u4E66\u5546\u54C1\u9AD8\u6E05\u56FE\u7247\u4E0B\u8F7D");
+    element.setAttribute("aria-label", "小红书商品高清图片下载");
     const header = doc.createElement("div");
     header.className = "xhs-enhanced-goods-title";
     const titleNode = doc.createElement("span");
@@ -2723,9 +2922,9 @@
     scanButton.type = "button";
     scanButton.id = SCAN_BUTTON_ID;
     scanButton.className = "xhs-enhanced-goods-scan-icon";
-    scanButton.textContent = "\u21BB";
-    scanButton.title = "\u91CD\u65B0\u626B\u63CF";
-    scanButton.setAttribute("aria-label", "\u91CD\u65B0\u626B\u63CF");
+    scanButton.textContent = "↻";
+    scanButton.title = "重新扫描";
+    scanButton.setAttribute("aria-label", "重新扫描");
     scanButton.addEventListener("click", (event) => {
       if (event && typeof event.stopPropagation === "function") event.stopPropagation();
       onManualScan();
@@ -2752,14 +2951,24 @@
     downloadButton.type = "button";
     downloadButton.id = DOWNLOAD_BUTTON_ID;
     downloadButton.className = "xhs-enhanced-goods-primary";
-    downloadButton.textContent = "\u4E0B\u8F7D\u9AD8\u6E05\u56FE";
+    downloadButton.textContent = "下载高清图";
     downloadButton.addEventListener("click", onDownload);
     buttonRow.appendChild(downloadButton);
     body.appendChild(buttonRow);
+    const listRow = doc.createElement("div");
+    listRow.className = "xhs-enhanced-goods-row";
+    autoListButton = doc.createElement("button");
+    autoListButton.type = "button";
+    autoListButton.id = AUTO_LIST_ID;
+    autoListButton.className = "xhs-enhanced-goods-secondary";
+    autoListButton.textContent = "一键上架到千帆";
+    autoListButton.addEventListener("click", onAutoList);
+    listRow.appendChild(autoListButton);
+    body.appendChild(listRow);
     const formatLabel = doc.createElement("label");
     formatLabel.className = "xhs-enhanced-goods-field";
     formatLabel.setAttribute("for", FORMAT_ID);
-    formatLabel.appendChild(doc.createTextNode("\u9AD8\u6E05\u683C\u5F0F"));
+    formatLabel.appendChild(doc.createTextNode("高清格式"));
     formatSelect = doc.createElement("select");
     formatSelect.id = FORMAT_ID;
     for (const mode of GOODS_FORMAT_MODES) {
@@ -2779,7 +2988,7 @@
     decorToggle.id = DECOR_ID;
     decorToggle.addEventListener("change", onDecorationsToggle);
     decorLabel.appendChild(decorToggle);
-    decorLabel.appendChild(doc.createTextNode("\u5305\u542B\u5934\u50CF/\u8868\u60C5\u7B49\u4FEE\u9970\u56FE"));
+    decorLabel.appendChild(doc.createTextNode("包含头像/表情等修饰图"));
     body.appendChild(decorLabel);
     const compressLabel = doc.createElement("label");
     compressLabel.className = "xhs-enhanced-goods-check";
@@ -2789,7 +2998,7 @@
     compressToggle.checked = compressMainEnabled;
     compressToggle.addEventListener("change", onCompressToggle);
     compressLabel.appendChild(compressToggle);
-    compressLabel.appendChild(doc.createTextNode("\u4E3B\u56FE / SKU \u56FE\u538B\u7F29\u5230 3MB \u4EE5\u5185"));
+    compressLabel.appendChild(doc.createTextNode("主图 / SKU 图压缩到 3MB 以内"));
     body.appendChild(compressLabel);
     const skuLabel = doc.createElement("label");
     skuLabel.className = "xhs-enhanced-goods-check";
@@ -2799,7 +3008,7 @@
     skuToggle.checked = skuEnabled;
     skuToggle.addEventListener("change", onSkuToggle);
     skuLabel.appendChild(skuToggle);
-    skuLabel.appendChild(doc.createTextNode("\u5305\u542B SKU \u89C4\u683C\u56FE\uFF08\u6BCF\u4E2A\u89C4\u683C\u5355\u72EC\u4E00\u5F20\uFF09"));
+    skuLabel.appendChild(doc.createTextNode("包含 SKU 规格图（每个规格单独一张）"));
     body.appendChild(skuLabel);
     countNode = doc.createElement("p");
     countNode.id = COUNT_ID;
@@ -2907,50 +3116,50 @@
   var JUMP_BUTTON_ID = "xhs-enhanced-jump-next";
   var JUMP_PREV_BUTTON_ID = "xhs-enhanced-jump-prev";
   var JUMP_STATUS_ID = "xhs-enhanced-jump-status";
-  var JUMP_BUTTON_TEXT = "\u4E0B\u4E00\u6761\u70ED\u95E8\u7B14\u8BB0";
-  var JUMP_PREV_BUTTON_TEXT = "\u4E0A\u4E00\u6761\u70ED\u95E8\u7B14\u8BB0";
-  var LAST_NOTE_TEXT = "\u5DF2\u7ECF\u662F\u6700\u540E\u4E00\u6761\u70ED\u95E8\u7B14\u8BB0";
-  var FIRST_NOTE_TEXT = "\u5DF2\u7ECF\u662F\u7B2C\u4E00\u6761\u70ED\u95E8\u7B14\u8BB0";
+  var JUMP_BUTTON_TEXT = "下一条热门笔记";
+  var JUMP_PREV_BUTTON_TEXT = "上一条热门笔记";
+  var LAST_NOTE_TEXT = "已经是最后一条热门笔记";
+  var FIRST_NOTE_TEXT = "已经是第一条热门笔记";
   var FOCUS_TOGGLE_ID = "xhs-enhanced-focus-toggle";
-  var FOCUS_TOGGLE_TEXT = "\u53EA\u663E\u793A\u70ED\u95E8";
+  var FOCUS_TOGGLE_TEXT = "只显示热门";
   var DIMMED_CLASS = "xhs-enhanced-card--dimmed";
   var CARD_ACTIONS_CLASS = "xhs-enhanced-card-actions";
   var COPY_LINK_CLASS = "xhs-enhanced-copy-link";
   var COPY_COVER_CLASS = "xhs-enhanced-copy-cover";
   var DOWNLOAD_COVER_CLASS = "xhs-enhanced-download-cover";
-  var COPY_LINK_TEXT = "\u590D\u5236\u94FE\u63A5";
-  var COPY_COVER_TEXT = "\u590D\u5236\u5C01\u9762";
-  var DOWNLOAD_COVER_TEXT = "\u4E0B\u8F7D\u5C01\u9762";
-  var COPY_LINK_OK = "\u5DF2\u590D\u5236\u7B14\u8BB0\u94FE\u63A5";
-  var COPY_LINK_FAIL = "\u94FE\u63A5\u590D\u5236\u5931\u8D25";
-  var COPY_COVER_OK = "\u5DF2\u590D\u5236\u7B14\u8BB0\u5C01\u9762";
-  var COPY_COVER_FAIL = "\u5C01\u9762\u590D\u5236\u5931\u8D25";
-  var COPY_COVER_AUTH_FAIL = "\u5C01\u9762\u590D\u5236\u5931\u8D25\uFF08\u6269\u5C55\u65E0\u7279\u6743\u901A\u9053\uFF09";
-  var DOWNLOAD_COVER_OK = "\u5DF2\u4E0B\u8F7D\u7B14\u8BB0\u5C01\u9762";
-  var DOWNLOAD_COVER_FAIL = "\u5C01\u9762\u4E0B\u8F7D\u5931\u8D25";
-  var DOWNLOAD_COVER_AUTH_FAIL = "\u5C01\u9762\u4E0B\u8F7D\u5931\u8D25\uFF08\u6269\u5C55\u65E0\u7279\u6743\u901A\u9053\uFF09";
-  var DOWNLOAD_COVER_MISSING = "\u672A\u627E\u5230\u7B14\u8BB0\u5C01\u9762";
+  var COPY_LINK_TEXT = "复制链接";
+  var COPY_COVER_TEXT = "复制封面";
+  var DOWNLOAD_COVER_TEXT = "下载封面";
+  var COPY_LINK_OK = "已复制笔记链接";
+  var COPY_LINK_FAIL = "链接复制失败";
+  var COPY_COVER_OK = "已复制笔记封面";
+  var COPY_COVER_FAIL = "封面复制失败";
+  var COPY_COVER_AUTH_FAIL = "封面复制失败（扩展无特权通道）";
+  var DOWNLOAD_COVER_OK = "已下载笔记封面";
+  var DOWNLOAD_COVER_FAIL = "封面下载失败";
+  var DOWNLOAD_COVER_AUTH_FAIL = "封面下载失败（扩展无特权通道）";
+  var DOWNLOAD_COVER_MISSING = "未找到笔记封面";
   var COVER_IMAGE_SELECTORS = 'img.cover,img[src*="sns-img"],img[src*="xhscdn"],picture img,article img,section.note-item img,.note-item img';
   var COPY_STATUS_ID = "xhs-enhanced-copy-status";
   var SAVE_LIBRARY_CLASS = "xhs-enhanced-save-library";
-  var SAVE_LIBRARY_TEXT = "\u4FDD\u5B58\u5165\u5E93";
-  var SAVE_LIBRARY_DONE_TEXT = "\u5DF2\u5165\u5E93";
+  var SAVE_LIBRARY_TEXT = "保存入库";
+  var SAVE_LIBRARY_DONE_TEXT = "已入库";
   var LIBRARY_PAGE_BUTTON_ID = "xhs-enhanced-library-page";
-  var LIBRARY_PAGE_BUTTON_TEXT = "\u4FDD\u5B58\u5230\u5185\u5BB9\u5E93";
+  var LIBRARY_PAGE_BUTTON_TEXT = "保存到内容库";
   var LIBRARY_BATCH_BUTTON_ID = "xhs-enhanced-library-batch";
-  var LIBRARY_BATCH_BUTTON_TEXT = "\u672C\u9875\u5168\u90E8\u5165\u5E93";
-  var LIBRARY_BATCH_EMPTY_TEXT = "\u672C\u9875\u6CA1\u6709\u53EF\u5165\u5E93\u7684\u7B14\u8BB0\u94FE\u63A5";
+  var LIBRARY_BATCH_BUTTON_TEXT = "本页全部入库";
+  var LIBRARY_BATCH_EMPTY_TEXT = "本页没有可入库的笔记链接";
   var SETTINGS_BUTTON_ID = "xhs-enhanced-settings";
-  var SETTINGS_BUTTON_TEXT = "\u2699 \u8BBE\u7F6E";
-  var LIBRARY_SAVED_OK = "\u5DF2\u4FDD\u5B58\u5230\u5185\u5BB9\u5E93";
-  var LIBRARY_SAVE_FAIL = "\u5185\u5BB9\u5E93\u4FDD\u5B58\u5931\u8D25";
-  var LIBRARY_NO_TOKEN = "\u672A\u83B7\u53D6\u5230 xsec_token\uFF0C\u65E0\u6CD5\u91C7\u96C6";
-  var LIBRARY_NO_CONFIG = "\u8BF7\u5148\u914D\u7F6E\u5185\u5BB9\u5E93\uFF08\u6269\u5C55\u9009\u9879\u9875\uFF09";
-  var LIBRARY_NO_ACCOUNT = "\u5185\u5BB9\u5E93\u672A\u53D1\u73B0\u53EF\u7528\u7684\u5C0F\u7EA2\u4E66 PC \u7AEF\u8D26\u53F7";
-  var LIBRARY_AUTH_FAIL = "\u5185\u5BB9\u5E93\u767B\u5F55\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u7528\u6237\u540D\u4E0E\u5BC6\u7801";
-  var LIBRARY_CONNECT_FAIL = "\u65E0\u6CD5\u8FDE\u63A5\u5185\u5BB9\u5E93\u670D\u52A1";
-  var LIBRARY_CHANNEL_MISSING = "\u6269\u5C55\u65E0\u6CD5\u8BBF\u95EE\u5185\u5BB9\u5E93\uFF08\u8BF7\u91CD\u65B0\u52A0\u8F7D\u6269\u5C55\u540E\u518D\u8BD5\uFF09";
-  var LIBRARY_PERMISSION_MISSING = "\u5185\u5BB9\u5E93\u670D\u52A1\u5668\u672A\u6388\u6743\uFF1A\u6253\u5F00\u6269\u5C55\u9009\u9879\u9875\u70B9\u201C\u6D4B\u8BD5\u8FDE\u63A5\u201D\u5E76\u5141\u8BB8\u8BBF\u95EE\u8BE5\u5730\u5740";
+  var SETTINGS_BUTTON_TEXT = "⚙ 设置";
+  var LIBRARY_SAVED_OK = "已保存到内容库";
+  var LIBRARY_SAVE_FAIL = "内容库保存失败";
+  var LIBRARY_NO_TOKEN = "未获取到 xsec_token，无法采集";
+  var LIBRARY_NO_CONFIG = "请先配置内容库（扩展选项页）";
+  var LIBRARY_NO_ACCOUNT = "内容库未发现可用的小红书 PC 端账号";
+  var LIBRARY_AUTH_FAIL = "内容库登录失败，请检查用户名与密码";
+  var LIBRARY_CONNECT_FAIL = "无法连接内容库服务";
+  var LIBRARY_CHANNEL_MISSING = "扩展无法访问内容库（请重新加载扩展后再试）";
+  var LIBRARY_PERMISSION_MISSING = "内容库服务器未授权：打开扩展选项页点“测试连接”并允许访问该地址";
   var BATCH_BAR_ID = "xhs-enhanced-batch-bar";
   var BATCH_COUNT_ID = "xhs-enhanced-batch-count";
   var BATCH_SELECT_LOADED_ID = "xhs-enhanced-batch-select-loaded";
@@ -2958,21 +3167,21 @@
   var BATCH_CLEAR_ID = "xhs-enhanced-batch-clear";
   var BATCH_DOWNLOAD_ID = "xhs-enhanced-batch-download";
   var CHECKBOX_CLASS = "xhs-enhanced-checkbox";
-  var CHECKBOX_CHECKED_TEXT = "\u2713";
-  var BATCH_EMPTY_TEXT = "\u8BF7\u5148\u52FE\u9009\u7B14\u8BB0";
-  var BATCH_NO_COVER_TEXT = "\u6CA1\u6709\u53EF\u4E0B\u8F7D\u7684\u5C01\u9762";
-  var BATCH_CONTINUOUS_ON_TEXT = "\u5DF2\u5F00\u542F\u8FDE\u7EED\u52FE\u9009\uFF1A\u6EDA\u52A8\u52A0\u8F7D\u7684\u65B0\u7B14\u8BB0\u4F1A\u81EA\u52A8\u52FE\u9009";
-  var BATCH_CONTINUOUS_OFF_TEXT = "\u5DF2\u5173\u95ED\u8FDE\u7EED\u52FE\u9009";
-  var BATCH_CLEARED_TEXT = "\u5DF2\u6E05\u7A7A\u52FE\u9009";
-  var BATCH_SELECT_ALL_ON_TEXT = (count) => "\u5DF2\u52FE\u9009\u5DF2\u52A0\u8F7D\u7684 " + count + " \u7BC7\u7B14\u8BB0";
-  var BATCH_SELECT_ALL_OFF_TEXT = "\u5DF2\u53D6\u6D88\u5DF2\u52A0\u8F7D\u7B14\u8BB0\u7684\u52FE\u9009";
-  var BATCH_NO_LOADED_TEXT = "\u672C\u9875\u6CA1\u6709\u53EF\u52FE\u9009\u7684\u7B14\u8BB0";
-  var BATCH_DOWNLOAD_START_TEXT = (count) => "\u6B63\u5728\u51C6\u5907 " + count + " \u7BC7\u7B14\u8BB0\u2026";
-  var BATCH_DOWNLOAD_FETCHING_TEXT = (done, total) => "\u6B63\u5728\u4E0B\u8F7D " + done + "/" + total + " \u7BC7\u2026";
-  var BATCH_DOWNLOAD_PACKING_TEXT = (count) => "\u6B63\u5728\u6253\u5305 " + count + " \u5F20\u56FE\u7247\u2026";
-  var BATCH_DOWNLOAD_DONE_TEXT = (summary) => "\u5DF2\u4E0B\u8F7D " + summary.saved + " \u5F20\u56FE\u7247" + (summary.notes ? "\uFF08" + summary.notes + " \u7BC7\uFF09" : "") + (summary.innerFailedNotes ? "\uFF1B\u5185\u56FE\u83B7\u53D6\u5931\u8D25 " + summary.innerFailedNotes + " \u7BC7" : "") + (summary.failedImages ? "\uFF1B" + summary.failedImages + " \u5F20\u4E0B\u8F7D\u5931\u8D25" : "") + (summary.videoSkipped ? "\uFF1B" + summary.videoSkipped + " \u7BC7\u89C6\u9891\u65E0\u5185\u56FE\u5DF2\u8DF3\u8FC7" : "");
-  var BATCH_DOWNLOAD_FAIL_TEXT = "\u5168\u90E8\u56FE\u7247\u4E0B\u8F7D\u5931\u8D25";
-  var BATCH_DOWNLOAD_NOTHING_TEXT = "\u6CA1\u6709\u53EF\u4E0B\u8F7D\u7684\u56FE\u7247";
+  var CHECKBOX_CHECKED_TEXT = "✓";
+  var BATCH_EMPTY_TEXT = "请先勾选笔记";
+  var BATCH_NO_COVER_TEXT = "没有可下载的封面";
+  var BATCH_CONTINUOUS_ON_TEXT = "已开启连续勾选：滚动加载的新笔记会自动勾选";
+  var BATCH_CONTINUOUS_OFF_TEXT = "已关闭连续勾选";
+  var BATCH_CLEARED_TEXT = "已清空勾选";
+  var BATCH_SELECT_ALL_ON_TEXT = (count) => "已勾选已加载的 " + count + " 篇笔记";
+  var BATCH_SELECT_ALL_OFF_TEXT = "已取消已加载笔记的勾选";
+  var BATCH_NO_LOADED_TEXT = "本页没有可勾选的笔记";
+  var BATCH_DOWNLOAD_START_TEXT = (count) => "正在准备 " + count + " 篇笔记…";
+  var BATCH_DOWNLOAD_FETCHING_TEXT = (done, total) => "正在下载 " + done + "/" + total + " 篇…";
+  var BATCH_DOWNLOAD_PACKING_TEXT = (count) => "正在打包 " + count + " 张图片…";
+  var BATCH_DOWNLOAD_DONE_TEXT = (summary) => "已下载 " + summary.saved + " 张图片" + (summary.notes ? "（" + summary.notes + " 篇）" : "") + (summary.innerFailedNotes ? "；内图获取失败 " + summary.innerFailedNotes + " 篇" : "") + (summary.failedImages ? "；" + summary.failedImages + " 张下载失败" : "") + (summary.videoSkipped ? "；" + summary.videoSkipped + " 篇视频无内图已跳过" : "");
+  var BATCH_DOWNLOAD_FAIL_TEXT = "全部图片下载失败";
+  var BATCH_DOWNLOAD_NOTHING_TEXT = "没有可下载的图片";
   var BATCH_SCOPE_ID = "xhs-enhanced-batch-scope";
   var BATCH_SCOPE_COVER_ID = "xhs-enhanced-batch-scope-cover";
   var BATCH_SCOPE_INNER_ID = "xhs-enhanced-batch-scope-inner";
@@ -2981,7 +3190,7 @@
   var SELECTORS = Object.freeze({
     noteLinks: 'a[href*="/explore/"],a[href*="/discovery/item/"],a[href*="/search_result/"]',
     cardContainers: "[data-note-card],article.note-item,section.note-item,.note-item",
-    likeNodes: '[data-like-count],[data-xhs-like-count],[aria-label*="\u70B9\u8D5E"],[title*="\u70B9\u8D5E"],.like-wrapper .count,.like-count',
+    likeNodes: '[data-like-count],[data-xhs-like-count],[aria-label*="点赞"],[title*="点赞"],.like-wrapper .count,.like-count',
     contentRoots: "[data-note-list],.feeds-page,.note-list,main"
   });
   var READ_ATTRIBUTES = Object.freeze([
@@ -3040,7 +3249,7 @@
     const enabled = !readStoredFocusPopular();
     const { persisted } = writeStoredFocusPopular(enabled);
     if (focusToggle) focusToggle.setAttribute("aria-pressed", enabled ? "true" : "false");
-    showCopyStatus((enabled ? "\u5DF2\u5F00\u542F\uFF1A\u53EA\u663E\u793A\u70ED\u95E8\u7B14\u8BB0" : "\u5DF2\u5173\u95ED\uFF1A\u663E\u793A\u5168\u90E8\u7B14\u8BB0") + (persisted ? "" : "\uFF08\u8BBE\u7F6E\u672A\u80FD\u4FDD\u5B58\uFF09"));
+    showCopyStatus((enabled ? "已开启：只显示热门笔记" : "已关闭：显示全部笔记") + (persisted ? "" : "（设置未能保存）"));
     scan(ROOT2.document);
   }
   function resolveCardNoteLink(card) {
@@ -3230,7 +3439,7 @@
       }
     } catch (_) {
     }
-    showCopyStatus('\u8BF7\u5728\u6269\u5C55\u8BE6\u60C5\u9875\u6253\u5F00"\u9009\u9879"\u914D\u7F6E\u5185\u5BB9\u5E93');
+    showCopyStatus('请在扩展详情页打开"选项"配置内容库');
     return false;
   }
   function subscribePreferenceChanges() {
@@ -3282,7 +3491,7 @@
       return Promise.resolve({ ok: false, saved: 0, failed: 0 });
     }
     saveInFlight = true;
-    if (!silent) showCopyStatus("\u6B63\u5728\u4FDD\u5B58\u5230\u5185\u5BB9\u5E93\u2026");
+    if (!silent) showCopyStatus("正在保存到内容库…");
     const finish = (result) => {
       saveInFlight = false;
       const errors = result.json && Array.isArray(result.json.errors) ? result.json.errors : [];
@@ -3292,7 +3501,7 @@
         if (failed > 0) {
           if (!silent) {
             const message = errors[0] && errors[0].error ? normalizeSpace(String(errors[0].error)) : "";
-            showCopyStatus("\u91C7\u96C6\u5931\u8D25\uFF1A" + (message || "\u670D\u52A1\u7AEF\u91C7\u96C6\u5931\u8D25"));
+            showCopyStatus("采集失败：" + (message || "服务端采集失败"));
           }
         } else if (!silent) {
           showCopyStatus(saved > 0 ? LIBRARY_SAVED_OK : LIBRARY_SAVE_FAIL);
@@ -3309,7 +3518,7 @@
         } else if (result.error === "auth-failed") showCopyStatus(LIBRARY_AUTH_FAIL);
         else if (result.error === "permission") showCopyStatus(LIBRARY_PERMISSION_MISSING);
         else if (result.error === "unreachable" || result.error === "network" || result.error === "timeout") showCopyStatus(LIBRARY_CONNECT_FAIL);
-        else if (result.error) showCopyStatus("\u4FDD\u5B58\u5931\u8D25\uFF1A" + normalizeSpace(result.error));
+        else if (result.error) showCopyStatus("保存失败：" + normalizeSpace(result.error));
         else showCopyStatus(LIBRARY_CONNECT_FAIL);
       }
       return { ok: false, saved, failed };
@@ -3339,12 +3548,12 @@
     const next = () => {
       if (libraryBatchButton) libraryBatchButton.disabled = index < batches.length;
       if (index >= batches.length) {
-        showCopyStatus("\u672C\u9875\u5165\u5E93\u5B8C\u6210\uFF1A\u6210\u529F " + totals.saved + " \u6761" + (totals.failed > 0 ? "\uFF0C\u5931\u8D25 " + totals.failed + " \u6761" : ""));
+        showCopyStatus("本页入库完成：成功 " + totals.saved + " 条" + (totals.failed > 0 ? "，失败 " + totals.failed + " 条" : ""));
         return;
       }
       const batch = batches[index];
       index += 1;
-      showCopyStatus("\u6B63\u5728\u5165\u5E93 " + index + "/" + batches.length + " \u6279\u2026");
+      showCopyStatus("正在入库 " + index + "/" + batches.length + " 批…");
       submitNoteUrlsToLibrary(batch, { silent: true }).then((result) => {
         totals.saved += result.saved;
         totals.failed += result.failed;
@@ -3421,7 +3630,7 @@
       box.textContent = CHECKBOX_CHECKED_TEXT;
       box.setAttribute("role", "checkbox");
       box.setAttribute("aria-checked", "false");
-      box.setAttribute("aria-label", "\u9009\u62E9\u8FD9\u7BC7\u7B14\u8BB0");
+      box.setAttribute("aria-label", "选择这篇笔记");
       box.addEventListener("click", (event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -3463,7 +3672,7 @@
   function updateBatchBarCount() {
     if (!batchBar || !batchBar.isConnected) return;
     const countNode2 = batchBar.querySelector("#" + BATCH_COUNT_ID);
-    const text = "\u5DF2\u9009 " + selection.size + " \u7BC7";
+    const text = "已选 " + selection.size + " 篇";
     if (countNode2 && batchCountCache !== text) {
       batchCountCache = text;
       countNode2.textContent = text;
@@ -3487,7 +3696,7 @@
   }
   function updateBatchDownloadButton() {
     if (!batchDownloadButton) return;
-    const text = batchDownloadInFlight ? "\u4E0B\u8F7D\u4E2D\u2026" : "\u4E0B\u8F7D\u5DF2\u9009";
+    const text = batchDownloadInFlight ? "下载中…" : "下载已选";
     if (batchDownloadCache === text && batchDownloadButton.disabled === batchDownloadInFlight) return;
     batchDownloadCache = text;
     batchDownloadButton.disabled = batchDownloadInFlight;
@@ -3496,7 +3705,7 @@
   function toggleCardSelection(card) {
     const snapshot = snapshotFromCard(card);
     if (!snapshot) {
-      showCopyStatus("\u672A\u627E\u5230\u7B14\u8BB0 ID\uFF0C\u65E0\u6CD5\u52FE\u9009");
+      showCopyStatus("未找到笔记 ID，无法勾选");
       return;
     }
     selection.toggle(snapshot);
@@ -3539,7 +3748,7 @@
     updateBatchBarCount();
     showCopyStatus(BATCH_CLEARED_TEXT);
   }
-  var SCOPE_LABELS = { cover: "\u53EA\u5C01\u9762", inner: "\u53EA\u5185\u56FE", all: "\u5168\u90E8\u56FE\u7247" };
+  var SCOPE_LABELS = { cover: "只封面", inner: "只内图", all: "全部图片" };
   function updateBatchScopeButtons() {
     if (!batchBar) return;
     for (const [scope, id] of [["cover", BATCH_SCOPE_COVER_ID], ["inner", BATCH_SCOPE_INNER_ID], ["all", BATCH_SCOPE_ALL_ID]]) {
@@ -3555,7 +3764,7 @@
     const result = writeStoredBatchScope(scope);
     batchScopeCache2 = result.value;
     updateBatchScopeButtons();
-    showCopyStatus("\u4E0B\u8F7D\u8303\u56F4\uFF1A" + (SCOPE_LABELS[batchScopeCache2] || batchScopeCache2));
+    showCopyStatus("下载范围：" + (SCOPE_LABELS[batchScopeCache2] || batchScopeCache2));
   }
   var batchProgressNode = null;
   function showBatchProgress(message) {
@@ -3628,7 +3837,7 @@
         batchDownloadInFlight = false;
         updateBatchDownloadButton();
         clearBatchProgress();
-        showCopyStatus(scope === "inner" && videoSkipped === items.length ? "\u89C6\u9891\u7B14\u8BB0\u4E0D\u542B\u5185\u56FE\uFF0C\u6CA1\u6709\u53EF\u4E0B\u8F7D\u7684\u56FE\u7247" : BATCH_DOWNLOAD_NOTHING_TEXT);
+        showCopyStatus(scope === "inner" && videoSkipped === items.length ? "视频笔记不含内图，没有可下载的图片" : BATCH_DOWNLOAD_NOTHING_TEXT);
         return;
       }
       showBatchProgress(BATCH_DOWNLOAD_PACKING_TEXT(entries.length));
@@ -3655,7 +3864,7 @@
         batchDownloadInFlight = false;
         updateBatchDownloadButton();
         clearBatchProgress();
-        showCopyStatus("\u6253\u5305\u4E0B\u8F7D\u5931\u8D25");
+        showCopyStatus("打包下载失败");
       }
     }, () => {
       batchDownloadInFlight = false;
@@ -3682,33 +3891,33 @@
       bar = ROOT2.document.createElement("div");
       bar.id = BATCH_BAR_ID;
       bar.setAttribute("role", "toolbar");
-      bar.setAttribute("aria-label", "\u6279\u91CF\u4E0B\u8F7D\u5DF2\u9009\u7B14\u8BB0\u7684\u5C01\u9762");
+      bar.setAttribute("aria-label", "批量下载已选笔记的封面");
       const countNode2 = ROOT2.document.createElement("span");
       countNode2.id = BATCH_COUNT_ID;
-      countNode2.textContent = "\u5DF2\u9009 " + selection.size + " \u7BC7";
+      countNode2.textContent = "已选 " + selection.size + " 篇";
       const selectLoaded = ROOT2.document.createElement("button");
       selectLoaded.id = BATCH_SELECT_LOADED_ID;
       selectLoaded.type = "button";
-      selectLoaded.textContent = "\u5168\u9009\u5DF2\u52A0\u8F7D";
+      selectLoaded.textContent = "全选已加载";
       selectLoaded.setAttribute("aria-pressed", "false");
       selectLoaded.addEventListener("click", onSelectLoadedClick);
       const continuous = ROOT2.document.createElement("button");
       continuous.id = BATCH_CONTINUOUS_ID;
       continuous.type = "button";
-      continuous.textContent = "\u8FDE\u7EED\u52FE\u9009";
+      continuous.textContent = "连续勾选";
       continuous.setAttribute("aria-pressed", "false");
-      continuous.setAttribute("title", "\u5F00\u542F\u540E\u6EDA\u52A8\u52A0\u8F7D\u7684\u65B0\u7B14\u8BB0\u4F1A\u81EA\u52A8\u52FE\u9009");
+      continuous.setAttribute("title", "开启后滚动加载的新笔记会自动勾选");
       continuous.addEventListener("click", onContinuousToggleClick);
       const clear = ROOT2.document.createElement("button");
       clear.id = BATCH_CLEAR_ID;
       clear.type = "button";
-      clear.textContent = "\u6E05\u7A7A";
+      clear.textContent = "清空";
       clear.addEventListener("click", onBatchClearClick);
       const scopeGroup = ROOT2.document.createElement("div");
       scopeGroup.id = BATCH_SCOPE_ID;
       scopeGroup.setAttribute("role", "group");
-      scopeGroup.setAttribute("aria-label", "\u4E0B\u8F7D\u8303\u56F4");
-      for (const [scope, id, label] of [["cover", BATCH_SCOPE_COVER_ID, "\u5C01\u9762"], ["inner", BATCH_SCOPE_INNER_ID, "\u5185\u56FE"], ["all", BATCH_SCOPE_ALL_ID, "\u5168\u90E8"]]) {
+      scopeGroup.setAttribute("aria-label", "下载范围");
+      for (const [scope, id, label] of [["cover", BATCH_SCOPE_COVER_ID, "封面"], ["inner", BATCH_SCOPE_INNER_ID, "内图"], ["all", BATCH_SCOPE_ALL_ID, "全部"]]) {
         const scopeButton = ROOT2.document.createElement("button");
         scopeButton.id = id;
         scopeButton.type = "button";
@@ -3721,7 +3930,7 @@
       const download = ROOT2.document.createElement("button");
       download.id = BATCH_DOWNLOAD_ID;
       download.type = "button";
-      download.textContent = "\u4E0B\u8F7D\u5DF2\u9009";
+      download.textContent = "下载已选";
       download.addEventListener("click", onBatchDownload);
       bar.append(countNode2, selectLoaded, continuous, clear, scopeGroup, download);
       ROOT2.document.body.appendChild(bar);
@@ -4051,6 +4260,9 @@
       .xhs-enhanced-goods-primary{background:#ff2442;color:#fff}
       .xhs-enhanced-goods-primary:hover{background:#e61e3c}
       #xhs-enhanced-goods-download:disabled{opacity:.55;cursor:default}
+      #xhs-enhanced-goods-auto-list{width:100%;border:1px solid rgba(255,255,255,.28);border-radius:8px;padding:7px 10px;background:rgba(255,255,255,.1);color:#fff;font:600 12px/1.4 system-ui,sans-serif;cursor:pointer}
+      #xhs-enhanced-goods-auto-list:hover{background:rgba(255,255,255,.2)}
+      #xhs-enhanced-goods-auto-list:disabled{opacity:.55;cursor:default}
       .xhs-enhanced-goods-field{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;color:rgba(255,255,255,.85)}
       .xhs-enhanced-goods-field select{background:rgba(255,255,255,.12);color:#fff;border:0;border-radius:6px;padding:5px 8px;font:13px/1.4 system-ui,sans-serif}
       .xhs-enhanced-goods-field select:focus-visible,#xhs-enhanced-goods-download:focus-visible,.xhs-enhanced-goods-collapse:focus-visible,.xhs-enhanced-goods-scan-icon:focus-visible,.xhs-enhanced-goods-check input:focus-visible{outline:2px solid #fff;outline-offset:2px}
@@ -4235,8 +4447,8 @@
       button.id = SETTINGS_BUTTON_ID;
       button.type = "button";
       button.textContent = SETTINGS_BUTTON_TEXT;
-      button.setAttribute("aria-label", "\u6253\u5F00\u6269\u5C55\u9009\u9879\u9875\uFF08\u70ED\u95E8\u9608\u503C\u3001\u5185\u5BB9\u5E93\u8BBE\u7F6E\uFF09");
-      button.setAttribute("title", "\u6269\u5C55\u9009\u9879\uFF1A\u70ED\u95E8\u9608\u503C / \u5185\u5BB9\u5E93\u8BBE\u7F6E");
+      button.setAttribute("aria-label", "打开扩展选项页（热门阈值、内容库设置）");
+      button.setAttribute("title", "扩展选项：热门阈值 / 内容库设置");
       button.addEventListener("click", openLibrarySettings);
       ROOT2.document.body.appendChild(button);
     }
@@ -4579,6 +4791,24 @@
     SELECTION_STORAGE_KEY,
     normalizeBatchScope,
     normalizeBatchLayout,
+    LISTING_PAYLOAD_KEY,
+    LISTING_STATE_KEY,
+    LISTING_START_MESSAGE,
+    ARK_PICTURE_SPACE_URL,
+    ARK_CREATE_URL,
+    SHIPPING_TEMPLATE,
+    SALE_TIME_LABEL,
+    DEFAULT_INVENTORY,
+    TITLE_MAX,
+    FOLDER_NAME_MAX,
+    buildListingTitle,
+    buildFolderName,
+    listingStamp,
+    extractSkuPrices,
+    extractDisplayedPrice,
+    buildListingPayload,
+    isListingPayload,
+    nextStep,
     READ_ATTRIBUTES,
     SELECTORS
   });

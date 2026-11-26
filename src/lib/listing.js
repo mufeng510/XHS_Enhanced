@@ -1,0 +1,150 @@
+// 千帆自动上架 — 纯函数与常量。
+// 输入来自 goods-detail 采集，输出给 ark.xiaohongshu.com 的 content script 驱动表单。
+// 这里只放无副作用的函数，便于 node:test 直接验证。
+
+import { sanitizeFileName } from './zip.js';
+import { normalizeSpace } from './text.js';
+
+export const LISTING_PAYLOAD_KEY = 'xhs-enhanced:listing-payload';
+export const LISTING_STATE_KEY = 'xhs-enhanced:listing-state';
+export const LISTING_ABORT_KEY = 'xhs-enhanced:listing-abort';
+export const LISTING_START_MESSAGE = 'xhs-enhanced:listing-start';
+
+export const ARK_PICTURE_SPACE_URL = 'https://ark.xiaohongshu.com/app-system/pictureSpace';
+export const ARK_CREATE_URL = 'https://ark.xiaohongshu.com/app-item/good/create';
+
+// 真机确认的选项文案 / 限制（docs/design-auto-list.md）。
+export const SHIPPING_TEMPLATE = '全国严谨基础包邮';
+export const SALE_TIME_LABEL = '不设置，手工上架开售';
+export const DEFAULT_INVENTORY = '9999';
+export const TITLE_MAX = 60;
+export const FOLDER_NAME_MAX = 20;
+export const SKU_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+export const SKU_IMAGE_RATIOS = Object.freeze([[1, 1], [3, 4]]);
+
+export const LISTING_STEPS = Object.freeze([
+  'idle', 'folder', 'upload', 'create', 'detail', 'specs', 'pricing', 'service', 'submit', 'done'
+]);
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+// `<商品标题>-<时间戳>.zip` 同款时间戳：YYYYMMDD_HHmm。
+export function listingStamp(now) {
+  const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
+  return String(date.getFullYear())
+    + pad2(date.getMonth() + 1)
+    + pad2(date.getDate())
+    + '_'
+    + pad2(date.getHours())
+    + pad2(date.getMinutes());
+}
+
+// 用户规则：采集到的标题在「·」处截断，去掉首段品牌名；再按 ark 的 60 字上限截断。
+export function buildListingTitle(rawTitle, maxLength = TITLE_MAX) {
+  const text = normalizeSpace(rawTitle || '');
+  const parts = text.split('·');
+  const core = parts.length > 1 ? parts.slice(1).join('·').trim() : text;
+  const cleaned = core || text;
+  const chars = Array.from(cleaned);
+  const limit = Math.max(1, Number(maxLength) || TITLE_MAX);
+  return chars.length > limit ? chars.slice(0, limit).join('') : cleaned;
+}
+
+// 文件夹名上限 20 字。同名已存在时追加 `-MMDDHHmm`（仍能塞进 20 字）。
+export function buildFolderName(title, exists, now) {
+  const base = sanitizeFileName(title || '', '商品', FOLDER_NAME_MAX);
+  if (!exists) return Array.from(base).slice(0, FOLDER_NAME_MAX).join('');
+  const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
+  const suffix = '-' + pad2(date.getMonth() + 1) + pad2(date.getDate()) + pad2(date.getHours()) + pad2(date.getMinutes());
+  const room = FOLDER_NAME_MAX - suffix.length;
+  return Array.from(base).slice(0, Math.max(1, room)).join('') + suffix;
+}
+
+function findPriceDeep(value, depth = 0) {
+  if (value == null || depth > 4) return null;
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return String(value);
+  if (typeof value === 'string') {
+    const m = value.match(/^\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)\s*$/);
+    return m ? m[1] : null;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = findPriceDeep(item, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (typeof value === 'object') {
+    const preferred = ['price', 'salePrice', 'minPrice', 'priceText', 'salePriceText', 'promoPrice', 'finalPrice'];
+    for (const key of preferred) {
+      if (Object.prototype.hasOwnProperty.call(value, key)) {
+        const hit = findPriceDeep(value[key], depth + 1);
+        if (hit) return hit;
+      }
+    }
+    for (const key of Object.keys(value)) {
+      const hit = findPriceDeep(value[key], depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+// 从 /toc/variant 完整响应体抽价格。结构随页面版本变化，故做深度容忍搜索；
+// 抽不到时调用方用页面展示价兜底。
+export function extractSkuPrices(body) {
+  let data;
+  try { data = JSON.parse(String(body || '')); } catch (_) { return []; }
+  const templates = data && data.data && data.data.template_data;
+  if (!Array.isArray(templates)) return [];
+  return templates.map(item => findPriceDeep(item));
+}
+
+// 页面展示价：如「¥59.9 到手价 ¥38.8」取到手价（红色），否则取第一个价格。
+export function extractDisplayedPrice(text) {
+  const str = String(text || '');
+  const deal = str.match(/到手价\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)/);
+  if (deal) return deal[1];
+  const any = str.match(/[¥￥]\s*(\d+(?:\.\d{1,2})?)/);
+  return any ? any[1] : '';
+}
+
+// 组装 payload。skus 形如 { name, url, price }；images 为 { main, detail } URL 数组。
+export function buildListingPayload(input) {
+  const src = input || {};
+  const title = buildListingTitle(src.title);
+  const rawSkus = Array.isArray(src.skus) ? src.skus : [];
+  const fallback = normalizeSpace(src.fallbackPrice || '');
+  const skus = rawSkus.map((sku, index) => ({
+    name: normalizeSpace(sku && sku.name) || '规格' + (index + 1),
+    url: String((sku && sku.url) || ''),
+    price: normalizeSpace(sku && sku.price) || fallback
+  }));
+  return {
+    title,
+    goodsId: String(src.goodsId || ''),
+    pageUrl: String(src.pageUrl || ''),
+    images: {
+      main: (src.images && Array.isArray(src.images.main) ? src.images.main : []).slice(),
+      detail: (src.images && Array.isArray(src.images.detail) ? src.images.detail : []).slice()
+    },
+    skus,
+    capturedAt: Date.now()
+  };
+}
+
+export function isListingPayload(value) {
+  if (!value || typeof value !== 'object') return false;
+  return Array.isArray(value.images) === false
+    && Boolean(value.images && Array.isArray(value.images.main) && Array.isArray(value.images.detail))
+    && Array.isArray(value.skus)
+    && typeof value.title === 'string';
+}
+
+export function nextStep(step) {
+  const index = LISTING_STEPS.indexOf(step);
+  if (index < 0 || index >= LISTING_STEPS.length - 1) return 'done';
+  return LISTING_STEPS[index + 1];
+}

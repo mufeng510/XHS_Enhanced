@@ -111,6 +111,13 @@ import {
   planDetailImageGroups,
   GOODS_DETAIL_SLICE_HEIGHT
 } from '../lib/goods.js';
+import {
+  LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE,
+  ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
+  DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
+  buildListingTitle, buildFolderName, listingStamp,
+  extractSkuPrices, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep
+} from '../lib/listing.js';
 import { syncGoodsPanel, removeGoodsPanel, getGoodsImagesSnapshot } from './goods.js';
 
 const ROOT = getRoot();
@@ -1322,6 +1329,9 @@ function onFocusToggleClick() {
       .xhs-enhanced-goods-primary{background:#ff2442;color:#fff}
       .xhs-enhanced-goods-primary:hover{background:#e61e3c}
       #xhs-enhanced-goods-download:disabled{opacity:.55;cursor:default}
+      #xhs-enhanced-goods-auto-list{width:100%;border:1px solid rgba(255,255,255,.28);border-radius:8px;padding:7px 10px;background:rgba(255,255,255,.1);color:#fff;font:600 12px/1.4 system-ui,sans-serif;cursor:pointer}
+      #xhs-enhanced-goods-auto-list:hover{background:rgba(255,255,255,.2)}
+      #xhs-enhanced-goods-auto-list:disabled{opacity:.55;cursor:default}
       .xhs-enhanced-goods-field{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;color:rgba(255,255,255,.85)}
       .xhs-enhanced-goods-field select{background:rgba(255,255,255,.12);color:#fff;border:0;border-radius:6px;padding:5px 8px;font:13px/1.4 system-ui,sans-serif}
       .xhs-enhanced-goods-field select:focus-visible,#xhs-enhanced-goods-download:focus-visible,.xhs-enhanced-goods-collapse:focus-visible,.xhs-enhanced-goods-scan-icon:focus-visible,.xhs-enhanced-goods-check input:focus-visible{outline:2px solid #fff;outline-offset:2px}
@@ -1837,6 +1847,11 @@ let preferenceChangeHandler = null;
     buildZip, splitZipEntries, buildBatchZipFileName, buildNoteFolderName, buildImageFileName,
     buildFlatEntryName, readStoredBatchLayout,
     crc32, sanitizeFileName, createSelectionStore, SELECTION_STORAGE_KEY, normalizeBatchScope, normalizeBatchLayout,
+    LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE,
+    ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
+    DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
+    buildListingTitle, buildFolderName, listingStamp,
+    extractSkuPrices, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
     READ_ATTRIBUTES, SELECTORS
   });
 

@@ -21,7 +21,7 @@ execFileSync(process.execPath, ['--check', 'tests/browser/harness.js'], { stdio:
 const manifest = JSON.parse(read('extension/manifest.json'));
 assert.equal(manifest.manifest_version, 3, 'MV3 required');
 assert.ok(manifest.name && manifest.version && manifest.description, 'name/version/description required');
-assert.deepEqual(manifest.content_scripts.length, 1, 'exactly one content_scripts entry');
+assert.deepEqual(manifest.content_scripts.length, 2, 'expected main + ark listing content_scripts entries');
 assert.deepEqual(manifest.content_scripts[0].matches, [
   'https://www.xiaohongshu.com/search_result*',
   'https://www.xiaohongshu.com/user/profile/*',
@@ -31,6 +31,9 @@ assert.deepEqual(manifest.content_scripts[0].matches, [
 ], 'content script match patterns changed unexpectedly');
 assert.equal(manifest.content_scripts[0].run_at, 'document_idle');
 assert.deepEqual(manifest.content_scripts[0].js, ['content.js']);
+assert.deepEqual(manifest.content_scripts[1].matches, ['https://ark.xiaohongshu.com/*'], 'ark listing match pattern changed');
+assert.deepEqual(manifest.content_scripts[1].js, ['listing.js'], 'ark listing bundle changed');
+assert.equal(manifest.content_scripts[1].run_at, 'document_idle');
 assert.equal(manifest.background && manifest.background.service_worker, 'background.js');
 assert.equal(manifest.options_ui && manifest.options_ui.page, 'options.html');
 assert.equal(manifest.options_ui && manifest.options_ui.open_in_tab, true);
@@ -67,7 +70,7 @@ const ruleResources = manifest.declarative_net_request && manifest.declarative_n
 assert(Array.isArray(ruleResources) && ruleResources[0].path === 'rules.json' && ruleResources[0].enabled === true, 'DNR rule resource must be wired up');
 
 // --- bundled output ----------------------------------------------------------
-for (const file of ['extension/content.js', 'extension/options.js', 'extension/background.js']) {
+for (const file of ['extension/content.js', 'extension/listing.js', 'extension/options.js', 'extension/background.js']) {
   assert(exists(file), `${file} missing — run npm run build`);
   assert(fs.statSync(path.join(root, file)).size > 1000, `${file} looks stale`);
 }
@@ -83,9 +86,13 @@ for (const required of [
   'xhs-enhanced-save-library', 'xhs-enhanced-card--popular', 'xhs-enhanced-like--popular',
   'xhs-enhanced-goods-panel', 'xhs-enhanced-goods-scan', 'xhs-enhanced-goods-download',
   'xhs-enhanced-goods-format', 'xhs-enhanced-goods-count', 'xhs-enhanced-goods-status',
-  'xhs-enhanced-goods-compress-main', 'xhs-enhanced-goods-sku'
+  'xhs-enhanced-goods-compress-main', 'xhs-enhanced-goods-sku', 'xhs-enhanced-goods-auto-list'
 ]) {
   assert(content.includes(required), `bundle missing marker: ${required}`);
+}
+const listingBundle = read('extension/listing.js');
+for (const required of ['xhs-enhanced-listing-progress', 'xhs-enhanced-listing-abort', '全国严谨基础包邮', '不设置，手工上架开售']) {
+  assert(listingBundle.includes(required), `listing bundle missing marker: ${required}`);
 }
 assert(!content.includes('GM_xmlhttpRequest'), 'bundle must not reference GM_xmlhttpRequest');
 assert(!content.includes('unsafeWindow'), 'bundle must not reference unsafeWindow');
@@ -105,7 +112,7 @@ for (const rel of srcFiles) {
     assert(!source.includes(forbidden), `forbidden pattern in ${rel}: ${forbidden}`);
   }
 }
-for (const rel of ['extension/content.js', 'extension/options.js', 'extension/background.js']) {
+for (const rel of ['extension/content.js', 'extension/listing.js', 'extension/options.js', 'extension/background.js']) {
   const source = read(rel);
   for (const forbidden of ['.innerHTML =', 'eval(', 'new Function(', 'XMLHttpRequest']) {
     assert(!source.includes(forbidden), `forbidden pattern in ${rel}: ${forbidden}`);

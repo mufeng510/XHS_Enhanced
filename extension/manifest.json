@@ -38,6 +38,15 @@
         "content.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://ark.xiaohongshu.com/*"
+      ],
+      "js": [
+        "listing.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "permissions": [

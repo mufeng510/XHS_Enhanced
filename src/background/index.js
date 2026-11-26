@@ -4,6 +4,7 @@
 //     permissions). Binary payloads travel base64-encoded.
 //  2. Nothing else. No remote state, no analytics, no bookkeeping.
 import { FETCH_MESSAGE, COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } from '../lib/remote.js';
+import { LISTING_START_MESSAGE, LISTING_STATE_KEY, ARK_PICTURE_SPACE_URL } from '../lib/listing.js';
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024; // 32 MiB cap for cover downloads/copies
 // Static allow-list: read-only image fetches from the XHS CDN family. Anything
@@ -228,6 +229,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === FETCH_MESSAGE) {
     handleFetch(message, sender || {}).then(sendResponse, () => sendResponse({ ok: false, status: 0, error: 'network' }));
     return true; // async response
+  }
+  if (message.type === LISTING_START_MESSAGE) {
+    // Reset the step machine, then open the picture-space tab for the listing
+    // content script to pick up. chrome.tabs.create works without the `tabs`
+    // permission; the ark origin is already in host_permissions.
+    const api = typeof chrome !== 'undefined' ? chrome : null;
+    const reset = (api && api.storage && api.storage.session && api.storage.session.set)
+      ? api.storage.session.set({ [LISTING_STATE_KEY]: { step: 'folder', updatedAt: Date.now() } })
+      : Promise.resolve();
+    Promise.resolve(reset).then(() => (api && api.tabs && api.tabs.create)
+      ? api.tabs.create({ url: ARK_PICTURE_SPACE_URL })
+      : null).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    return true;
   }
   if (message.type === COLLECT_NOTE_VIA_TAB_MESSAGE) {
     // Same sender guard as the fetch path: this extension only, never other
