@@ -65,7 +65,9 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - 多维规格规则（用户确认）：第一维（颜色分类）每规格一张 SKU 图，第二维（尺码）纯文字不出图；「价格及库存」由千帆按颜色×尺码自动生成全部组合行，脚本只需给每行填同一售价 + 库存 9999，不要按 skus.length 限制行数。SKU 名必须统一为第一维名称：`resolveSkuColorName` 把「已选」文案按面板真实选项收敛，去掉子规格值。
 - 真机补充踩坑（已修）：选图抽屉 `.d-drawer` 是 `position:fixed`，`offsetParent` 恒 null，必须用 `getClientRects()` 判断可见；发布页文件夹是虚拟树节点 `.d-virtual-tree-node-leaf`（非 li）；类目识别必须 `focus → input/change → blur`，且偶发漏首次事件（每 25s 重放最多 5 轮）；详情图新增入口要点内部「上传图片」span，外层 div 需要可信鼠标事件（`clickElement` 已发完整 mousedown/mouseup/click）；刷新发布页会让前端向导回第一步而 URL 不变（检测不到第二步字段就退回 create 重走）；步骤状态用 `storage.local`（session 刷新不可靠）。**重名文件坑**：反复测试留下多组 `S规格图_01/02/03`，按文件名排序取前 N 会取到多张 `_01`（同色图），`selectImagesByPrefix` 已按序号去重取最新一张。
 - 更多踩坑：规格图匹配抽屉弹出时选图抽屉仍可见，需按内容在所有可见容器中查找；价格区有吸顶表头 table（0 行）+ 数据 table，要取有行的那个。清理图片空间后重跑已确认三张规格图是橙/浅灰/深灰三张不同图。
-- 验证状态：check + 单测 93/93 + harness 233 断言通过；真机已跑到点「保存草稿」，但未出现「保存成功」，页面提示「基础信息 2 项必填 / 价格库存 3 项必填」，必填下拉与价格行填充不可靠，待修 `fillRequiredFields`/`stepPricing` 填值时机；提交仍需用户确认。
+- 安全门：状态有 30 分钟 TTL，且只在 `/app-system/pictureSpace`、`/app-item/good/create` 两个路由自动续跑；失败/中止/完成都清状态，避免从草稿箱打开旧商品被误接管。
+- **硬阻塞**：保存草稿仍不成立。必填的搜索型下拉（材质成分、面料等）只能用可信点击选 `.d-checkbox-main` 提交，内容脚本的 `.click()`/合成鼠标/合成键盘事件都无效；`fillRequiredFields` 无法可靠填它们。价格行也偶发被重渲染清空（已加保存前重填+校验）。需要换方案或人工补这几个字段。
+- 验证状态：check + 单测 93/93 + harness 233 断言通过；真机已跑到点「保存草稿」，未出现「保存成功」，提交未执行。
 
 ## 批量下载笔记图片（M1/M2，2026-11-14 实测）
 
