@@ -2072,6 +2072,12 @@
     if (!Array.isArray(templates)) return [];
     return templates.map((item) => findPriceDeep(item));
   }
+  function resolveSkuColorName(selectedName, chipNames) {
+    const name = normalizeSpace(selectedName);
+    const chips = (Array.isArray(chipNames) ? chipNames : []).map(normalizeSpace).filter(Boolean);
+    const hit = chips.find((chip) => name && name.startsWith(chip));
+    return hit || name;
+  }
   function extractDisplayedPrice(text) {
     const str = String(text || "");
     const deal = str.match(/到手价\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)/);
@@ -2562,6 +2568,9 @@
       const text = normalizeSpace(el.textContent || "");
       return text && text.length <= 40 && !/^[\d.]+$/.test(text) && !SKU_STATIC_LABELS.has(text);
     });
+    if (out.length && selectedName) {
+      out[0].skuName = resolveSkuColorName(selectedName, chips.map((el) => normalizeSpace(el.textContent || "")));
+    }
     for (const chip of chips) {
       const name = normalizeSpace(chip.textContent || "").slice(0, 60);
       if (!name) continue;
@@ -2907,8 +2916,8 @@
       setStatus("已采集 " + payload.images.main.length + " 主图 / " + payload.images.detail.length + " 详情图 / " + payload.skus.length + " SKU，正在跳转到千帆…");
       await new Promise((resolve) => {
         try {
-          chromeApi.storage.session.set({
-            [LISTING_STATE_KEY]: { step: "folder", folderName: "", updatedAt: Date.now() },
+          chromeApi.storage.local.set({
+            [LISTING_STATE_KEY]: { step: "folder", folderName: "", uploaded: {}, updatedAt: Date.now() },
             [LISTING_ABORT_KEY]: { stop: false }
           }, resolve);
         } catch (_) {
@@ -4834,6 +4843,7 @@
     nextStep,
     extractProductTitle,
     toListingImageUrl,
+    resolveSkuColorName,
     READ_ATTRIBUTES,
     SELECTORS
   });

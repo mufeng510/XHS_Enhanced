@@ -123,6 +123,16 @@ export function extractSkuPrices(body) {
   return templates.map(item => findPriceDeep(item));
 }
 
+// 多维规格商品的「已选」文案会带上级规格名 + 当前选中的子规格值
+// （如「橙色-南瓜卫裤 73」）。千帆只需要第一维（颜色分类）的值作为
+// 规格图对应的规格名，这里用面板里真实的规格选项名把它收敛回去。
+export function resolveSkuColorName(selectedName, chipNames) {
+  const name = normalizeSpace(selectedName);
+  const chips = (Array.isArray(chipNames) ? chipNames : []).map(normalizeSpace).filter(Boolean);
+  const hit = chips.find(chip => name && name.startsWith(chip));
+  return hit || name;
+}
+
 // 页面展示价：如「¥59.9 到手价 ¥38.8」取到手价（红色），否则取第一个价格。
 export function extractDisplayedPrice(text) {
   const str = String(text || '');

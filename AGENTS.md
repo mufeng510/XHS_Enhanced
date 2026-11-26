@@ -62,7 +62,9 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - 用户确认的规则：运费模板「全国严谨基础包邮」、开售时间「不设置，手工上架开售」、库存 9999；同名文件夹才追加 `-MMDDHHmm`；标题在 `·` 处截断丢品牌首段；全自动提交（无确认闸门），但保留中止按钮 + 异常即停。
 - 售价来源：`/toc/variant` 完整响应优先（钩子已把整个 body 存在 `lastVariantBody`），页面展示的「到手价」兜底；`extractSkuPrices` 做深度容忍搜索。真机该接口响应样本尚未抓到（网络捕获占用标签页），需用 harness mock + 真机再确认字段。
 - 真机踩坑（已修）：标题不能取 `document.title`；CDN 是 webp 而 ark 只收 jpg/png（复用 `toListingImageUrl` + `compressGoodsImageToLimit`）；isolated world 的 File 无效且 ark CSP 禁内联 script（改 `chrome.scripting.executeScript({world:'MAIN'})`，需 scripting 权限）；一次多文件会静默失败（每批 4 张）；重名文件夹检测要看表格第 3 个单元格；ark 长时间上传会自行刷新（按组记 `state.uploaded` 续传）。一键上架改为**当前标签页跳转**，避免后台开新标签造成多标签状态竞争。
-- 验证状态：check + 单测 92/92 + harness 233 断言通过；真机已跑通「建文件夹 + 主图 10 + 详情图 28 + SKU 图 5 上传」，**表单填写到提交仍未端到端验证**（真机页面在上传后刷新）。
+- 多维规格规则（用户确认）：第一维（颜色分类）每规格一张 SKU 图，第二维（尺码）纯文字不出图；「价格及库存」由千帆按颜色×尺码自动生成全部组合行，脚本只需给每行填同一售价 + 库存 9999，不要按 skus.length 限制行数。SKU 名必须统一为第一维名称：`resolveSkuColorName` 把「已选」文案按面板真实选项收敛，去掉子规格值。
+- 真机补充踩坑（已修）：选图抽屉 `.d-drawer` 是 `position:fixed`，`offsetParent` 恒 null，必须用 `getClientRects()` 判断可见；发布页文件夹是虚拟树节点 `.d-virtual-tree-node-leaf`（非 li）；类目识别必须 `focus → input/change → blur`，且偶发漏首次事件（每 25s 重放最多 5 轮）；详情图新增入口要点内部「上传图片」span，外层 div 需要可信鼠标事件（`clickElement` 已发完整 mousedown/mouseup/click）；刷新发布页会让前端向导回第一步而 URL 不变（检测不到第二步字段就退回 create 重走）；步骤状态用 `storage.local`（session 刷新不可靠）。**重名文件坑**：反复测试留下多组 `S规格图_01/02/03`，按文件名排序取前 N 会取到多张 `_01`（同色图），`selectImagesByPrefix` 已按序号去重取最新一张。
+- 验证状态：check + 单测 93/93 + harness 233 断言通过；真机已跑通「建文件夹 + 主图/详情/SKU 上传 + 第一步主图/标题/类目 + 第二步详情图 + 选 SKU 图并打开规格图匹配抽屉」，**价格库存/服务信息/保存草稿/提交仍未端到端验证**（用户要求在提交前暂停核对）。
 
 ## 批量下载笔记图片（M1/M2，2026-11-14 实测）
 

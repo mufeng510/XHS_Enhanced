@@ -117,7 +117,7 @@ import {
   DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
   buildListingTitle, buildFolderName, listingStamp,
   extractSkuPrices, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
-  extractProductTitle, toListingImageUrl
+  extractProductTitle, toListingImageUrl, resolveSkuColorName
 } from '../lib/listing.js';
 import { syncGoodsPanel, removeGoodsPanel, getGoodsImagesSnapshot } from './goods.js';
 
@@ -1853,7 +1853,7 @@ let preferenceChangeHandler = null;
     DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
     buildListingTitle, buildFolderName, listingStamp,
     extractSkuPrices, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
-    extractProductTitle, toListingImageUrl,
+    extractProductTitle, toListingImageUrl, resolveSkuColorName,
     READ_ATTRIBUTES, SELECTORS
   });
 

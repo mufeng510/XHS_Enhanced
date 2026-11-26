@@ -49,7 +49,8 @@ import {
   extractDisplayedPrice,
   extractSkuPrices,
   extractProductTitle,
-  toListingImageUrl
+  toListingImageUrl,
+  resolveSkuColorName
 } from '../lib/listing.js';
 
 const ROOT = getRoot();
@@ -394,6 +395,11 @@ async function collectSkuFromDom(doc, anchor, selectedName) {
     const text = normalizeSpace(el.textContent || '');
     return text && text.length <= 40 && !/^[\d.]+$/.test(text) && !SKU_STATIC_LABELS.has(text);
   });
+  // 首个条目取的是「已选」文案，多维规格时会带子规格值（如「橙色-南瓜卫裤 73」）。
+  // 千帆第一维只需颜色分类名，这里按面板里真实选项收敛；尺码等纯数字已被过滤。
+  if (out.length && selectedName) {
+    out[0].skuName = resolveSkuColorName(selectedName, chips.map(el => normalizeSpace(el.textContent || '')));
+  }
   for (const chip of chips) {
     const name = normalizeSpace(chip.textContent || '').slice(0, 60);
     if (!name) continue;
@@ -742,8 +748,8 @@ async function onAutoList() {
     // 直接复用当前标签页跳到千帆，避免后台新开标签页带来的多标签状态竞争。
     await new Promise(resolve => {
       try {
-        chromeApi.storage.session.set({
-          [LISTING_STATE_KEY]: { step: 'folder', folderName: '', updatedAt: Date.now() },
+        chromeApi.storage.local.set({
+          [LISTING_STATE_KEY]: { step: 'folder', folderName: '', uploaded: {}, updatedAt: Date.now() },
           [LISTING_ABORT_KEY]: { stop: false }
         }, resolve);
       } catch (_) { resolve(); }

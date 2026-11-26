@@ -34,6 +34,15 @@ test('toListingImageUrl rewrites only the format segment and keeps signed query 
   assert.equal(api.toListingImageUrl('https://x.test/a.jpg'), 'https://x.test/a.jpg?imageView2/2/format/png');
 });
 
+test('resolveSkuColorName drops the second spec dimension from the selected label', () => {
+  const api = load();
+  const chips = ['橙色-南瓜卫裤', '花灰色-南瓜卫裤', '深炭灰-南瓜卫裤', '73', '80'];
+  assert.equal(api.resolveSkuColorName('橙色-南瓜卫裤 73', chips), '橙色-南瓜卫裤');
+  assert.equal(api.resolveSkuColorName('花灰色-南瓜卫裤', chips), '花灰色-南瓜卫裤');
+  assert.equal(api.resolveSkuColorName(' 未知规格 90 ', chips), '未知规格 90');
+  assert.equal(api.resolveSkuColorName('', chips), '');
+});
+
 test('extractProductTitle reads the product title, not document.title', () => {
   const api = load();
   const label = { textContent: '商品名称', parentElement: { querySelector: () => ({ textContent: 'MagicdollCraft·原创·可爱生肖羊挂件' }) } };

@@ -337,9 +337,9 @@
     const api = chromeApi();
     return api && api.storage && api.storage.local ? api.storage.local : null;
   }
-  function storageSession() {
+  function stateStore() {
     const api = chromeApi();
-    return api && api.storage && api.storage.session ? api.storage.session : null;
+    return api && api.storage && api.storage.local ? api.storage.local : null;
   }
   function readStore(store, key) {
     return new Promise((resolve) => {
@@ -366,15 +366,15 @@
     return isListingPayload(raw) ? raw : null;
   }
   async function readState() {
-    const raw = await readStore(storageSession(), LISTING_STATE_KEY);
+    const raw = await readStore(stateStore(), LISTING_STATE_KEY);
     return raw && typeof raw === "object" ? raw : { step: "folder" };
   }
   async function saveState(patch) {
     state = Object.assign({}, state || {}, patch, { updatedAt: Date.now() });
-    await writeStore(storageSession(), LISTING_STATE_KEY, state);
+    await writeStore(stateStore(), LISTING_STATE_KEY, state);
   }
   async function checkAbort() {
-    const flag = await readStore(storageSession(), LISTING_ABORT_KEY);
+    const flag = await readStore(stateStore(), LISTING_ABORT_KEY);
     if (flag && flag.stop) stopped = true;
     return stopped;
   }
@@ -422,7 +422,7 @@
     abort.setAttribute("style", "margin-top:8px;border:1px solid rgba(255,255,255,.4);border-radius:6px;background:transparent;color:#fff;padding:4px 10px;cursor:pointer");
     abort.addEventListener("click", async () => {
       stopped = true;
-      await writeStore(storageSession(), LISTING_ABORT_KEY, { stop: true, at: Date.now() });
+      await writeStore(stateStore(), LISTING_ABORT_KEY, { stop: true, at: Date.now() });
       setStatus("已中止，正在停止…");
     });
     panel.appendChild(abort);
@@ -449,23 +449,45 @@
   function clickElement(el) {
     if (!el) return false;
     try {
-      if (typeof el.click === "function") el.click();
-      else el.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      return true;
-    } catch (_) {
+      if (typeof el.dispatchEvent === "function" && typeof MouseEvent === "function") {
+        for (const type of ["mousedown", "mouseup", "click"]) {
+          el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, view: windowRef() }));
+        }
+        return true;
+      }
+      if (typeof el.click === "function") {
+        el.click();
+        return true;
+      }
       return false;
+    } catch (_) {
+      try {
+        if (typeof el.click === "function") {
+          el.click();
+          return true;
+        }
+      } catch (_2) {
+      }
+      return false;
+    }
+  }
+  function windowRef() {
+    try {
+      return ROOT && ROOT.window ? ROOT.window : globalThis;
+    } catch (_) {
+      return null;
     }
   }
   function clickText(selector, text, root, exact = true) {
     return clickElement(findByText(selector, text, root, exact));
   }
-  async function clickTextWhenReady(selector, text, timeout = 12e3, root = null, exact = true) {
+  async function clickTextWhenReady(selector, text, timeout = 6e4, root = null, exact = true) {
     const el = await waitFor(() => findByText(selector, text, root, exact), timeout);
     if (!el) throw new Error("找不到控件：" + text);
     clickElement(el);
     return el;
   }
-  function waitFor(check, timeout = 1e4, interval = 120) {
+  function waitFor(check, timeout = 6e4, interval = 150) {
     const deadline = Date.now() + timeout;
     return new Promise((resolve) => {
       const tick = () => {
@@ -482,8 +504,15 @@
       tick();
     });
   }
+  function isVisible(el) {
+    try {
+      return el.getClientRects().length > 0;
+    } catch (_) {
+      return false;
+    }
+  }
   function currentDialog() {
-    return all('[role="dialog"]').find((el) => el.offsetParent !== null) || null;
+    return all('[role="dialog"]').find(isVisible) || all(".d-drawer").find(isVisible) || null;
   }
   function pickOption(selectEl, label) {
     if (!selectEl) return Promise.resolve(false);
@@ -498,7 +527,7 @@
           if (partial) return partial;
         }
         return opts.find((o) => textOf(o) && !/请选择/.test(textOf(o))) || null;
-      }, 8e3);
+      }, 3e4);
       if (!option) return false;
       clickElement(option);
       return true;
@@ -573,8 +602,8 @@
     for (let offset = 0; offset < files.length; offset += UPLOAD_BATCH_SIZE) {
       const batch = files.slice(offset, offset + UPLOAD_BATCH_SIZE);
       if (offset > 0) {
-        const dialog = await waitFor(() => currentDialog(), 8e3);
-        await clickTextWhenReady("button", "继续添加图片", 1e4, dialog);
+        const dialog = await waitFor(() => currentDialog(), 3e4);
+        await clickTextWhenReady("button", "继续添加图片", 6e4, dialog);
       }
       const items = batch.map((item) => ({
         b64: bytesToBase64(item.bytes),
@@ -588,7 +617,7 @@
         if (!dialog) return false;
         const match = textOf(dialog).match(/成功上传\s*(\d+)\s*个文件/);
         return Boolean(match && Number(match[1]) >= expected);
-      }, 9e4, 300);
+      }, 18e4, 300);
       if (!ok) throw new Error(label + " 上传未完成（" + expected + " 张）");
       uploaded = expected;
     }
@@ -625,7 +654,7 @@
     let created = false;
     for (let attempt = 0; attempt < 2 && !created; attempt += 1) {
       await clickTextWhenReady("button", "新建文件夹");
-      const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 8e3);
+      const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 3e4);
       if (!input) throw new Error("新建文件夹弹窗未出现");
       setInputValue(input, folderName);
       await pace();
@@ -640,7 +669,7 @@
         await delay(400);
         continue;
       }
-      created = await waitFor(() => folderNames().includes(folderName), 8e3, 200);
+      created = await waitFor(() => folderNames().includes(folderName), 3e4, 200);
     }
     if (!created) throw new Error("无法创建文件夹（可能重名）");
     await saveState({ step: "upload", folderName });
@@ -650,7 +679,7 @@
   async function uploadGroup(folderName, urls, prefix, label) {
     if (!urls || !urls.length) return 0;
     setStatus("正在上传" + label + "…");
-    const folder = await waitFor(() => findByText("li", folderName), 1e4);
+    const folder = await waitFor(() => findByText("li", folderName), 6e4);
     if (!folder) throw new Error("找不到文件夹：" + folderName);
     clickElement(folder);
     await pace();
@@ -675,20 +704,23 @@
   }
   async function stepUpload() {
     const folderName = state.folderName || buildFolderName(payload.title, false, /* @__PURE__ */ new Date());
-    const uploaded = state.uploaded && typeof state.uploaded === "object" ? state.uploaded : {};
+    let uploaded = state.uploaded && typeof state.uploaded === "object" ? Object.assign({}, state.uploaded) : {};
     setStatus("正在把图片存入文件夹…");
     if (!uploaded.main) {
       await uploadGroup(folderName, payload.images.main, MAIN_PREFIX, "主图");
-      await saveState({ uploaded: Object.assign({}, uploaded, { main: true }) });
+      uploaded = Object.assign({}, uploaded, { main: true });
+      await saveState({ uploaded });
     }
     if (!uploaded.detail) {
       await uploadGroup(folderName, payload.images.detail, DETAIL_PREFIX, "详情图");
-      await saveState({ uploaded: Object.assign({}, uploaded, { detail: true }) });
+      uploaded = Object.assign({}, uploaded, { detail: true });
+      await saveState({ uploaded });
     }
     const skuUrls = (payload.skus || []).map((s) => s.url).filter(Boolean);
     if (skuUrls.length && !uploaded.sku) {
       await uploadGroup(folderName, skuUrls, SKU_PREFIX, "SKU 图");
-      await saveState({ uploaded: Object.assign({}, uploaded, { sku: true }) });
+      uploaded = Object.assign({}, uploaded, { sku: true });
+      await saveState({ uploaded });
     }
     await saveState({ step: "create" });
     setStatus("图片已存入文件夹，正在打开商品发布页…");
@@ -697,20 +729,26 @@
     return "create";
   }
   function openImagePicker(triggerText, root) {
-    return clickTextWhenReady("span", triggerText, 12e3, root, true);
+    return clickTextWhenReady("span", triggerText, 6e4, root, true);
   }
   async function selectFolderInPicker(folderName) {
-    const dialog = await waitFor(() => currentDialog(), 1e4);
+    const dialog = await waitFor(() => currentDialog(), 6e4);
     if (!dialog) throw new Error("图片选择抽屉未出现");
-    const folder = await waitFor(() => findByText("li", folderName, dialog), 12e3);
+    const folder = await waitFor(() => findByText("li", folderName, dialog, false) || findByText(".d-virtual-tree-node-leaf", folderName, dialog, false), 6e4);
     if (!folder) throw new Error("图片抽屉里找不到文件夹：" + folderName);
     clickElement(folder);
     await pace();
     return dialog;
   }
   async function selectImagesByPrefix(prefix, count, dialog) {
-    const images = all("img.card-image", dialog).filter((img) => String(img.getAttribute("alt") || "").startsWith(prefix)).sort((a, b) => String(a.getAttribute("alt")).localeCompare(String(b.getAttribute("alt"))));
-    const chosen = images.slice(0, Math.max(0, count));
+    const images = all("img.card-image", dialog).filter((img) => String(img.getAttribute("alt") || "").startsWith(prefix));
+    const byOrdinal = /* @__PURE__ */ new Map();
+    for (const img of images) {
+      const match = String(img.getAttribute("alt") || "").match(/_(\d+)\./);
+      const ordinal = match ? match[1] : null;
+      if (ordinal && !byOrdinal.has(ordinal)) byOrdinal.set(ordinal, img);
+    }
+    const chosen = Array.from(byOrdinal.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(0, Math.max(0, count)).map((entry) => entry[1]);
     for (const img of chosen) {
       clickElement(img);
       await delay(60);
@@ -718,7 +756,7 @@
     return chosen.length;
   }
   async function confirmPicker(dialog) {
-    const confirm = await waitFor(() => findByText("button", "确认", dialog), 8e3);
+    const confirm = await waitFor(() => findByText("button", "确认", dialog), 3e4);
     if (!confirm) throw new Error("图片抽屉无确认按钮");
     clickElement(confirm);
   }
@@ -730,26 +768,35 @@
     if (!selected) throw new Error("没有选中任何主图");
     await confirmPicker(dialog);
     await pace();
-    const titleInput = await waitFor(() => all('input[placeholder^="系统已自动在商品标题前拼接"]')[0], 12e3);
+    const titleInput = await waitFor(() => all('input[placeholder^="系统已自动在商品标题前拼接"]')[0], 6e4);
     if (!titleInput) throw new Error("找不到商品标题输入框");
-    setInputValue(titleInput, payload.title);
-    await pace();
-    try {
-      titleInput.blur();
-    } catch (_) {
-      clickElement(titleInput.parentElement || titleInput);
+    let classified = false;
+    for (let attempt = 0; attempt < 5 && !classified; attempt += 1) {
+      if (attempt) appendLog("重新触发明细类目识别（" + attempt + "）");
+      try {
+        titleInput.focus();
+      } catch (_) {
+      }
+      await delay(200);
+      setInputValue(titleInput, payload.title);
+      await pace();
+      try {
+        titleInput.blur();
+      } catch (_) {
+      }
+      clickElement(all('[data-create-field="商品类目"]')[0] || doc().body);
+      classified = await waitFor(() => textOf(doc().body).includes("已选类目"), 25e3, 400);
     }
-    const classified = await waitFor(() => textOf(doc().body).includes("已选类目"), 25e3, 300);
     if (!classified) throw new Error("商品类目未自动生成");
     await fillRequiredFields();
     await pace();
-    await clickTextWhenReady("button", "信息已确认，下一步", 12e3);
+    await clickTextWhenReady("button", "信息已确认，下一步", 6e4);
     await saveState({ step: "detail" });
     setStatus("已提交第一步，正在处理图文信息…");
     return "detail";
   }
   async function deleteAllDetailImages() {
-    const field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 12e3);
+    const field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 6e4);
     if (!field) throw new Error("找不到详情页图片区域");
     let guard = 0;
     while (guard++ < 60) {
@@ -764,9 +811,11 @@
     await deleteAllDetailImages();
     setStatus("正在上传详情图…");
     const field = all('[data-create-field="详情页图片"]')[0];
-    const trigger = all(".upload-trigger", field)[0];
+    const triggers = all(".upload-trigger", field);
+    const trigger = triggers.find((t) => textOf(t).includes("上传图片")) || triggers[triggers.length - 1];
     if (!trigger) throw new Error("详情页图片没有上传入口");
-    clickElement(trigger);
+    const leaf = all("*", trigger).find((el) => !el.children.length && textOf(el).includes("上传图片"));
+    clickElement(leaf || trigger);
     const dialog = await selectFolderInPicker(state.folderName);
     const selected = await selectImagesByPrefix(DETAIL_PREFIX, payload.images.detail.length, dialog);
     if (!selected && payload.images.detail.length) throw new Error("没有选中任何详情图");
@@ -780,12 +829,15 @@
       await saveState({ step: "pricing" });
       return "pricing";
     }
-    await clickTextWhenReady("span", "批量设置规格图", 12e3);
+    await clickTextWhenReady("span", "批量设置规格图", 6e4);
     const dialog = await selectFolderInPicker(state.folderName);
     const selected = await selectImagesByPrefix(SKU_PREFIX, payload.skus.length, dialog);
     if (!selected) throw new Error("没有选中任何 SKU 图");
     await confirmPicker(dialog);
-    const match = await waitFor(() => all('[role="dialog"]').find((d) => textOf(d).includes("规格图匹配")), 12e3);
+    const match = await waitFor(() => {
+      const d = currentDialog();
+      return d && textOf(d).includes("规格图匹配") ? d : null;
+    }, 6e4);
     if (!match) throw new Error("规格图匹配弹窗未出现");
     const inputs = all('input[placeholder^="请输入规格值"]', match);
     for (let i = 0; i < inputs.length && i < payload.skus.length; i += 1) {
@@ -807,17 +859,18 @@
       await pickOption(logistics, "");
       await pace();
     }
-    const priceField = await waitFor(() => all('[data-create-field="价格及库存"]')[0], 12e3);
+    const priceField = await waitFor(() => all('[data-create-field="价格及库存"]')[0], 6e4);
     if (!priceField) throw new Error("找不到价格及库存区域");
-    const table = await waitFor(() => all("table", priceField)[0], 12e3);
+    const table = await waitFor(() => all("table", priceField)[0], 6e4);
     const headers = all("th", table).map(textOf);
     const priceCol = columnIndex(headers, "售价");
     const stockCol = columnIndex(headers, "库存");
     const rows = all("tbody tr", table);
     if (!rows.length) throw new Error("价格表没有 SKU 行");
+    const commonPrice = payload.skus[0] && payload.skus[0].price || "";
     for (let i = 0; i < rows.length; i += 1) {
       const cells = all("td", rows[i]);
-      const price = payload.skus[i] && payload.skus[i].price || "";
+      const price = commonPrice || payload.skus[i] && payload.skus[i].price || "";
       if (priceCol >= 0 && cells[priceCol]) setInputValue(all("input", cells[priceCol])[0], price);
       if (stockCol >= 0 && cells[stockCol]) setInputValue(all("input", cells[stockCol])[0], DEFAULT_INVENTORY);
       await delay(150);
@@ -852,7 +905,7 @@
   }
   async function stepService() {
     setStatus("正在设置运费模板与开售时间…");
-    await clickTextWhenReady("span", "服务信息", 12e3);
+    await clickTextWhenReady("span", "服务信息", 6e4);
     await fillRequiredFields();
     const shipping = all('[data-create-field="运费模板"] .d-select')[0];
     if (shipping) {
@@ -871,13 +924,13 @@
   async function stepSubmit() {
     setStatus("正在保存草稿…");
     await pace();
-    await clickTextWhenReady("button", "保存草稿", 15e3);
-    const saved = await waitFor(() => textOf(doc().body).includes("保存成功"), 2e4, 300);
+    await clickTextWhenReady("button", "保存草稿", 6e4);
+    const saved = await waitFor(() => textOf(doc().body).includes("保存成功"), 9e4, 300);
     if (!saved) throw new Error("保存草稿未得到确认");
     appendLog("草稿已保存");
     setStatus("正在提交商品（全自动）…");
     await pace();
-    await clickTextWhenReady("button", "提交商品", 15e3);
+    await clickTextWhenReady("button", "提交商品", 6e4);
     await saveState({ step: "done" });
     setStatus("已提交商品，自动上架完成");
     appendLog("已提交");
@@ -912,6 +965,9 @@
         return;
       }
       let step = state.step || "folder";
+      if (state.uploaded && Object.keys(state.uploaded).length) {
+        appendLog("恢复进度：已上传 " + Object.keys(state.uploaded).join("/"));
+      }
       const href = ROOT.location ? String(ROOT.location.href || "") : "";
       const pictureStep = step === "folder" || step === "upload";
       if (pictureStep && href.indexOf("/app-system/pictureSpace") < 0) {
@@ -923,6 +979,10 @@
         setStatus("正在跳转到商品发布页…");
         ROOT.location.assign(ARK_CREATE_URL);
         return;
+      }
+      if (!pictureStep && step !== "create" && !all('[data-create-field="详情页图片"]').length) {
+        appendLog("发布页回到第一步，重新走一遍第一步");
+        step = "create";
       }
       let guard = 0;
       while (step !== "done" && guard++ < 12) {

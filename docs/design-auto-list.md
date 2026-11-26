@@ -135,7 +135,7 @@ ark 页 content script（新 bundle：extension/listing.js）
 - goods 面板新增 `#xhs-enhanced-goods-auto-list`「一键上架到千帆」按钮：采集主图/详情图/SKU 图 + 售价（`/toc/variant` 响应优先，页面展示的「到手价」兜底），写 `chrome.storage.local`，后台打开图片空间。
 - 新增 `src/content/listing.js` → `extension/listing.js`，manifest 新增第二个 content_scripts 入口（`https://ark.xiaohongshu.com/*`），步骤机按 建文件夹 → 上传图片到文件夹 → 选主图/标题/类目 → 删默认详情图传详情图 → 批量设置规格图并回填 SKU 名 → 售价+库存 → 运费/开售时间 → 保存草稿/提交 执行，带进度面板与「中止」按钮，异常即停。
 - 上传时给文件加有序前缀 `Z主图_N` / `D详情图_N` / `S规格图_N`，选择抽屉里按 `img.card-image[alt]` 前缀+字典序点选，绕开「按上传时间降序」导致的乱序。
-- 验证：`npm run check` 通过；单测 92/92；浏览器 harness 233 断言 / 0 失败。
+- 验证：`npm run check` 通过；单测 93/93；浏览器 harness 233 断言 / 0 失败。
 - **真机验证（2026-11-26，登录态 Chrome）进展与踩坑**：
   - 脚本已进入图片空间并创建/识别文件夹；主图 10 张、详情图 28 张、SKU 图 5 张均成功上传到图片空间（文件前缀 `Z主图_`/`D详情图_`/`S规格图_`，分批 4 张）。
   - 踩坑 1：`document.title` = 「商品详情」，已改为从「商品名称」列表项读真实标题。
@@ -143,8 +143,18 @@ ark 页 content script（新 bundle：extension/listing.js）
   - 踩坑 3：isolated world 造的 File 赋给页面 input 后上传组件静默失败；ark CSP 又禁止内联 script；已改为 `chrome.scripting.executeScript({world:'MAIN'})`（新增 scripting 权限）。
   - 踩坑 4：一次塞 10 个文件会静默失败；改为每批 4 张 + 「继续添加图片」。
   - 踩坑 5：重名文件夹检测漏判（表格里文件夹名在第 3 个单元格，不是第 2 个）；已改为扫描整行单元格并检查弹窗错误文案后加时间戳重试。
-  - 踩坑 6：ark 页面在长时间上传后自行刷新，导致步骤机从头重跑；已按组记录 `state.uploaded`，刷新后从下一组续传。
-  - **仍未验证**：完整走到「保存草稿 / 提交商品」——真机页面在上传完 SKU 图后再次刷新，尚未跑通后续表单步骤；表单步骤目前只经单测/harness 与手工 DOM 侦察覆盖。
+  - 踩坑 6：ark 页面在长时间上传后自行刷新；已按组记录 `state.uploaded` 续传，并修正局部快照未更新导致标志互相覆盖的问题；步骤状态由 `storage.session` 改存 `storage.local`（刷新更可靠）。
+  - **多维规格商品（2026-11-26 用 3 颜色 × 10 尺码的童装实测）**：用户确认规则——第一维（颜色分类）每张对应一张 SKU 图，第二维（尺码）是纯文字、不需要图；「价格及库存」由千帆按组合自动生成，脚本只需给所有行填同一售价 + 库存 9999。据此：
+    - `parseSkuVariantResponse` 只取 `variants[0].value`（颜色层），DOM 兜底把「已选」文案（如「橙色-南瓜卫裤 73」）按面板真实选项收敛为颜色名（新增纯函数 `resolveSkuColorName`）；`stepPricing` 不再按 `payload.skus.length` 限定行数。
+    - 真机跑通到：建文件夹 → 主图/详情/SKU 上传 → 第一步选主图 + 标题 + 类目 → 第二步清/传详情图 → 选 SKU 图并打开「规格图匹配」抽屉。
+    - 踩坑 7：选图抽屉是 `position:fixed`，`offsetParent === null`，不能用它判断可见；改用 `getClientRects()`，并兼容 `[role=dialog]` 与 `.d-drawer`。
+    - 踩坑 8：发布页文件夹列表是虚拟树节点 `.d-virtual-tree-node-leaf`，不是 `li`。
+    - 踩坑 9：类目识别必须 `focus → input/change → blur`；对未聚焦元素调 `blur()` 不派发事件；页面偶发漏首次事件，改为每 25s 重放、最多 5 轮。
+    - 踩坑 10：详情图「上传图片」入口要点内部文本 span（外层 div 需要可信鼠标事件）；`clickElement` 改为派发完整 mousedown/mouseup/click。
+    - 踩坑 11：刷新发布页会让千帆前端向导回到第一步（URL 不变）；已加检测，发现没有第二步字段就退回 `create` 重走。
+    - 踩坑 12：**重名文件导致规格图重复**——反复测试在图片空间留下多组 `S规格图_01/02/03`；选图按文件名排序取前 3 时取到三张 `_01`（都是橙色）。已按序号去重，每个序号只取最新一张。
+    - 所有步骤等待时间统一调长（选图/表单 60s、上传 180s、类目 120s、草稿 90s），以稳定优先。
+  - **仍未验证**：完整走到「保存草稿 / 提交商品」——用户要求在提交前暂停核对，表单后半段（价格库存/服务信息/保存草稿/提交）尚未端到端跑完；其中「价格表所有组合行填售价+库存」只经单测/harness 覆盖。
 
 ## 9. 非目标（本次不做）
 
