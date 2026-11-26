@@ -84,15 +84,193 @@
     return name || fallback;
   }
 
+  // src/lib/goods.js
+  var GOODS_SECTIONS = Object.freeze(["main", "detail", "sku", "other"]);
+  var GOODS_SECTION_LABELS = Object.freeze({ main: "主图", detail: "详情图", sku: "SKU 图", other: "其它" });
+  var GOODS_COMPRESS_MAX_BYTES = 3 * 1024 * 1024;
+  var JPEG_QUALITY_LADDER = Object.freeze([0.98, 0.95, 0.92, 0.88, 0.82, 0.75, 0.65, 0.55, 0.45]);
+  var SCALE_DOWN_FACTOR = 0.85;
+  var SCALE_DOWN_MIN = 0.35;
+  function shouldCompressGoodsImage(section, byteLength, enabled) {
+    if (!enabled) return false;
+    if (section !== "main" && section !== "sku") return false;
+    const size = Number(byteLength);
+    if (!Number.isFinite(size) || size <= 0) return false;
+    return size > GOODS_COMPRESS_MAX_BYTES;
+  }
+  function scaledDimensions(width, height, factor) {
+    const f = Number(factor);
+    const w = Math.max(1, Math.floor((Number(width) || 1) * (Number.isFinite(f) ? f : 1)));
+    const h = Math.max(1, Math.floor((Number(height) || 1) * (Number.isFinite(f) ? f : 1)));
+    return { width: w, height: h };
+  }
+  var GOODS_FORMAT_MODES = Object.freeze([
+    { value: "png", label: "高清 PNG" },
+    { value: "original", label: "原始格式" },
+    { value: "jpeg", label: "JPEG q90" }
+  ]);
+  var GOODS_FORMAT_LABELS = Object.freeze({ png: "高清 PNG（imageView2/2/format/png）", original: "原始格式（不改写参数）", jpeg: "JPEG q90（imageView2/2/format/jpeg/q/90）" });
+  function extensionForMime(mime, fallback = "png") {
+    const text = String(mime || "").toLowerCase();
+    if (/jpeg|jpg/.test(text)) return "jpg";
+    if (/png/.test(text)) return "png";
+    if (/webp/.test(text)) return "webp";
+    if (/gif/.test(text)) return "gif";
+    if (/avif/.test(text)) return "avif";
+    if (/heic/.test(text)) return "heic";
+    const safe = normalizeSpace(fallback).replace(/[^a-z0-9]/gi, "").toLowerCase();
+    return safe || "png";
+  }
+
+  // src/lib/pure.js
+  var BATCH_LAYOUT_VALUES = Object.freeze(["notes", "flat"]);
+  var BATCH_SCOPE_VALUES = Object.freeze(["cover", "inner", "all"]);
+  function sniffImageMimeFromBytes(bytes) {
+    if (!bytes || bytes.length < 4) return "";
+    if (bytes[0] === 255 && bytes[1] === 216) return "image/jpeg";
+    if (bytes[0] === 137 && bytes[1] === 80 && bytes[2] === 78 && bytes[3] === 71) return "image/png";
+    if (bytes[0] === 71 && bytes[1] === 73 && bytes[2] === 70) return "image/gif";
+    if (bytes.length >= 12 && bytes[0] === 82 && bytes[1] === 73 && bytes[2] === 70 && bytes[3] === 70 && bytes[8] === 87 && bytes[9] === 69 && bytes[10] === 66 && bytes[11] === 80) return "image/webp";
+    if (bytes.length >= 12 && bytes[4] === 102 && bytes[5] === 116 && bytes[6] === 121 && bytes[7] === 112) {
+      const brand = String.fromCharCode(bytes[8] || 0, bytes[9] || 0, bytes[10] || 0, bytes[11] || 0).toLowerCase();
+      if (/^(heic|heix|hevc|hevx|mif1|msf1|heim|heis|heif)$/.test(brand)) return "image/heic";
+      if (/^(avif|avis)$/.test(brand)) return "image/avif";
+      return "";
+    }
+    return "";
+  }
+
+  // src/lib/goods-image.js
+  function extForImage(bytes, contentType, url, defaultFormat = "png", root = null) {
+    const sniffed = bytes ? sniffImageMimeFromBytes(bytes) : "";
+    if (sniffed) return extensionForMime(sniffed);
+    const fromType = String(contentType || "").split(";")[0].trim();
+    if (/image\//.test(fromType)) return extensionForMime(fromType);
+    const match = String(url || "").match(/\.(png|jpe?g|webp|gif|avif|heic)(?:[!?#]|$)/i);
+    if (match && match[1]) return match[1].toLowerCase().replace("jpeg", "jpg");
+    return defaultFormat === "jpeg" ? "jpg" : "png";
+  }
+  function createImageBitmapSafe(bytes, root = null) {
+    const source = bytes && bytes.length ? new Blob([bytes]) : null;
+    if (!source) return Promise.resolve(null);
+    if (typeof createImageBitmap === "function") {
+      return createImageBitmap(source).then((bitmap) => bitmap || null, () => null);
+    }
+    return new Promise((resolve) => {
+      try {
+        const scope = root || globalThis;
+        const url = scope.URL.createObjectURL(source);
+        const img = new scope.Image();
+        img.onload = () => {
+          try {
+            scope.URL.revokeObjectURL(url);
+          } catch (_) {
+          }
+          resolve(img);
+        };
+        img.onerror = () => {
+          try {
+            scope.URL.revokeObjectURL(url);
+          } catch (_) {
+          }
+          resolve(null);
+        };
+        img.src = url;
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+  function sourceDimensions(source) {
+    const width = Number(source && (source.width || source.naturalWidth)) || 0;
+    const height = Number(source && (source.height || source.naturalHeight)) || 0;
+    return { width, height };
+  }
+  function canvasToBlob(canvas, type, quality) {
+    return new Promise((resolve) => {
+      try {
+        if (typeof canvas.convertToBlob === "function") {
+          canvas.convertToBlob({ type, quality }).then((b) => resolve(b || null), () => resolve(null));
+          return;
+        }
+        if (typeof canvas.toBlob === "function") {
+          canvas.toBlob((b) => resolve(b || null), type, quality);
+          return;
+        }
+        resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+  function canvasToJpegBlob(canvas, quality) {
+    return canvasToBlob(canvas, "image/jpeg", quality);
+  }
+  async function compressGoodsImageToLimit(bytes, root = null) {
+    const source = await createImageBitmapSafe(bytes, root);
+    if (!source) return null;
+    const { width, height } = sourceDimensions(source);
+    if (!width || !height) {
+      try {
+        if (source.close) source.close();
+      } catch (_) {
+      }
+      return null;
+    }
+    let bestBlob = null;
+    const attempt = async (w, h) => {
+      let canvas;
+      try {
+        if (typeof OffscreenCanvas === "function") canvas = new OffscreenCanvas(w, h);
+        else if (root && root.document) {
+          canvas = root.document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+        } else return null;
+      } catch (_) {
+        return null;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      try {
+        ctx.drawImage(source, 0, 0, w, h);
+      } catch (_) {
+        return null;
+      }
+      for (const quality of JPEG_QUALITY_LADDER) {
+        const blob2 = await canvasToJpegBlob(canvas, quality);
+        if (!blob2) continue;
+        if (!bestBlob || blob2.size < bestBlob.size) bestBlob = blob2;
+        if (blob2.size <= GOODS_COMPRESS_MAX_BYTES) return blob2;
+      }
+      return null;
+    };
+    let blob = await attempt(width, height);
+    if (!blob) {
+      let factor = SCALE_DOWN_FACTOR;
+      while (!blob && factor >= SCALE_DOWN_MIN) {
+        const dims = scaledDimensions(width, height, factor);
+        blob = await attempt(dims.width, dims.height);
+        factor = Math.round((factor - 0.15) * 100) / 100;
+      }
+    }
+    try {
+      if (source.close) source.close();
+    } catch (_) {
+    }
+    return blob || bestBlob;
+  }
+
   // src/lib/listing.js
   var LISTING_PAYLOAD_KEY = "xhs-enhanced:listing-payload";
   var LISTING_STATE_KEY = "xhs-enhanced:listing-state";
   var LISTING_ABORT_KEY = "xhs-enhanced:listing-abort";
+  var LISTING_INJECT_FILES_MESSAGE = "xhs-enhanced:listing-inject-files";
+  var ARK_PICTURE_SPACE_URL = "https://ark.xiaohongshu.com/app-system/pictureSpace";
   var ARK_CREATE_URL = "https://ark.xiaohongshu.com/app-item/good/create";
   var SHIPPING_TEMPLATE = "全国严谨基础包邮";
   var SALE_TIME_LABEL = "不设置，手工上架开售";
   var DEFAULT_INVENTORY = "9999";
-  var TITLE_MAX = 60;
   var FOLDER_NAME_MAX = 20;
   var SKU_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
   var SKU_IMAGE_RATIOS = Object.freeze([[1, 1], [3, 4]]);
@@ -110,15 +288,6 @@
   ]);
   function pad2(value) {
     return String(value).padStart(2, "0");
-  }
-  function buildListingTitle(rawTitle, maxLength = TITLE_MAX) {
-    const text = normalizeSpace(rawTitle || "");
-    const parts = text.split("·");
-    const core = parts.length > 1 ? parts.slice(1).join("·").trim() : text;
-    const cleaned = core || text;
-    const chars = Array.from(cleaned);
-    const limit = Math.max(1, Number(maxLength) || TITLE_MAX);
-    return chars.length > limit ? chars.slice(0, limit).join("") : cleaned;
   }
   function buildFolderName(title, exists, now) {
     const base = sanitizeFileName(title || "", "商品", FOLDER_NAME_MAX);
@@ -359,66 +528,121 @@
   function pad22(n) {
     return String(n).padStart(2, "0");
   }
-  function pickExt(contentType, url) {
-    const text = String(contentType || "") + " " + String(url || "");
-    if (/png/.test(text)) return "png";
-    if (/webp/.test(text)) return "webp";
-    if (/jpeg|jpg/.test(text)) return "jpg";
-    return "jpg";
+  async function normalizeForUpload(bytes, contentType, url, section) {
+    const ext = extForImage(bytes, contentType, url, "png", ROOT);
+    if (shouldCompressGoodsImage(section, bytes.length, true)) {
+      const blob = await compressGoodsImageToLimit(bytes, ROOT);
+      if (blob) {
+        const compressed = new Uint8Array(await blob.arrayBuffer());
+        if (compressed.length && compressed.length <= GOODS_COMPRESS_MAX_BYTES) {
+          return { bytes: compressed, ext: "jpg", type: "image/jpeg" };
+        }
+      }
+    }
+    const type = ext === "png" ? "image/png" : ext === "jpg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/jpeg";
+    return { bytes, ext, type };
   }
-  function setFiles(input, files) {
-    if (!input || typeof DataTransfer === "undefined") return false;
+  function bytesToBase64(bytes) {
+    let binary = "";
+    const chunk = 8192;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+  async function setFilesInPageWorld(items) {
+    const api = chromeApi();
+    if (!api || !api.runtime || typeof api.runtime.sendMessage !== "function") return false;
     try {
-      const dt = new DataTransfer();
-      for (const file of files) dt.items.add(file);
-      input.files = dt.files;
-      input.dispatchEvent(new Event("change", { bubbles: true }));
-      return true;
+      const res = await api.runtime.sendMessage({ type: LISTING_INJECT_FILES_MESSAGE, items });
+      return Boolean(res && res.ok);
     } catch (_) {
       return false;
     }
   }
-  async function fetchFile(url, name) {
+  async function fetchFile(url, name, section) {
     const res = await fetchBytes(url, { timeout: 3e4 });
     if (!res || !res.ok || !res.bytes || !res.bytes.length) return null;
-    const ext = pickExt(res.contentType, url);
-    const type = /png/.test(ext) ? "image/png" : /webp/.test(ext) ? "image/webp" : "image/jpeg";
-    return new File([res.bytes], name + "." + ext, { type });
+    const normalized = await normalizeForUpload(res.bytes, res.contentType, url, section);
+    if (!normalized) return null;
+    return { bytes: normalized.bytes, name: name + "." + normalized.ext, type: normalized.type };
   }
-  async function uploadFilesToSite(files, waitText) {
-    const input = await waitFor(() => {
-      const inputs = all('input[type="file"]');
-      return inputs.length ? inputs[inputs.length - 1] : null;
-    }, 1e4);
-    if (!input) throw new Error("找不到文件上传控件");
-    if (!setFiles(input, files)) throw new Error("无法注入文件");
-    if (waitText) {
-      const ok = await waitFor(() => textOf(doc().body).includes(waitText), 9e4, 300);
-      if (!ok) throw new Error("上传未成功：" + waitText);
+  var UPLOAD_BATCH_SIZE = 4;
+  async function uploadFilesToSite(files, label) {
+    let uploaded = 0;
+    for (let offset = 0; offset < files.length; offset += UPLOAD_BATCH_SIZE) {
+      const batch = files.slice(offset, offset + UPLOAD_BATCH_SIZE);
+      if (offset > 0) {
+        const dialog = await waitFor(() => currentDialog(), 8e3);
+        await clickTextWhenReady("button", "继续添加图片", 1e4, dialog);
+      }
+      const items = batch.map((item) => ({
+        b64: bytesToBase64(item.bytes),
+        name: item.name,
+        type: item.type
+      }));
+      if (!await setFilesInPageWorld(items)) throw new Error("无法注入文件");
+      const expected = uploaded + batch.length;
+      const ok = await waitFor(() => {
+        const dialog = currentDialog();
+        if (!dialog) return false;
+        const match = textOf(dialog).match(/成功上传\s*(\d+)\s*个文件/);
+        return Boolean(match && Number(match[1]) >= expected);
+      }, 9e4, 300);
+      if (!ok) throw new Error(label + " 上传未完成（" + expected + " 张）");
+      uploaded = expected;
     }
-    return true;
+    return uploaded;
   }
   function closeUploadDialog() {
     const dialog = currentDialog();
     if (dialog) clickText("button", "关闭", dialog);
   }
   function folderNames() {
-    return all("li").map((li) => textOf(li)).filter(Boolean);
+    const names = /* @__PURE__ */ new Set();
+    for (const li of all("li")) {
+      const text = textOf(li);
+      if (text) names.add(text);
+    }
+    for (const row of all("table tr")) {
+      for (const cell of all("td, th", row)) {
+        const text = textOf(cell);
+        if (text && text.length <= 40 && !/移动到|删除|复制链接|更多操作/.test(text)) names.add(text);
+      }
+    }
+    return Array.from(names);
+  }
+  function hasDuplicateFolderError() {
+    const dialog = currentDialog();
+    const text = dialog ? textOf(dialog) : "";
+    return /已存在|重复|同名|创建失败/.test(text);
   }
   async function stepFolder() {
     setStatus("正在创建图片文件夹…");
     paddle();
-    const baseTitle = buildListingTitle(payload.title);
-    const existing = folderNames().includes(baseTitle);
-    const folderName = buildFolderName(baseTitle, existing, /* @__PURE__ */ new Date()).slice(0, FOLDER_NAME_MAX);
-    await clickTextWhenReady("button", "新建文件夹");
-    const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 8e3);
-    if (!input) throw new Error("新建文件夹弹窗未出现");
-    setInputValue(input, folderName);
-    await pace();
-    const dialog = currentDialog();
-    if (!clickText("button", "确定", dialog)) throw new Error("无法确认新建文件夹");
-    await waitFor(() => folderNames().includes(folderName), 1e4);
+    const baseTitle = payload.title;
+    let folderName = buildFolderName(baseTitle, folderNames().includes(baseTitle), /* @__PURE__ */ new Date());
+    let created = false;
+    for (let attempt = 0; attempt < 2 && !created; attempt += 1) {
+      await clickTextWhenReady("button", "新建文件夹");
+      const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 8e3);
+      if (!input) throw new Error("新建文件夹弹窗未出现");
+      setInputValue(input, folderName);
+      await pace();
+      const dialog = currentDialog();
+      if (!clickText("button", "确定", dialog)) throw new Error("无法确认新建文件夹");
+      await delay(1200);
+      if (hasDuplicateFolderError()) {
+        appendLog("文件夹重名，改用带时间戳的名称重试");
+        folderName = buildFolderName(baseTitle, true, /* @__PURE__ */ new Date());
+        const cancel = currentDialog();
+        if (cancel) clickText("button", "取消", cancel);
+        await delay(400);
+        continue;
+      }
+      created = await waitFor(() => folderNames().includes(folderName), 8e3, 200);
+    }
+    if (!created) throw new Error("无法创建文件夹（可能重名）");
     await saveState({ step: "upload", folderName });
     appendLog("文件夹：" + folderName);
     return "upload";
@@ -433,7 +657,8 @@
     await clickTextWhenReady("button", "上传本地图片");
     const files = [];
     for (let i = 0; i < urls.length; i += 1) {
-      const file = await fetchFile(urls[i], prefix + pad22(i + 1));
+      const section = prefix === SKU_PREFIX ? "sku" : prefix === DETAIL_PREFIX ? "detail" : "main";
+      const file = await fetchFile(urls[i], prefix + pad22(i + 1), section);
       if (file) files.push(file);
       if ((i + 1) % 5 === 0) await pace();
     }
@@ -441,19 +666,30 @@
       closeUploadDialog();
       throw new Error(label + " 图片全部下载失败");
     }
-    await uploadFilesToSite(files, "上传成功");
+    appendLog(label + " 待上传 " + files.length + " 张，首张 " + files[0].name + " " + files[0].bytes.length + "B");
+    await uploadFilesToSite(files, label);
     await pace();
     closeUploadDialog();
     appendLog(label + " 上传 " + files.length + " 张");
     return files.length;
   }
   async function stepUpload() {
-    const folderName = state.folderName || buildFolderName(buildListingTitle(payload.title), false, /* @__PURE__ */ new Date());
+    const folderName = state.folderName || buildFolderName(payload.title, false, /* @__PURE__ */ new Date());
+    const uploaded = state.uploaded && typeof state.uploaded === "object" ? state.uploaded : {};
     setStatus("正在把图片存入文件夹…");
-    await uploadGroup(folderName, payload.images.main, MAIN_PREFIX, "主图");
-    await uploadGroup(folderName, payload.images.detail, DETAIL_PREFIX, "详情图");
+    if (!uploaded.main) {
+      await uploadGroup(folderName, payload.images.main, MAIN_PREFIX, "主图");
+      await saveState({ uploaded: Object.assign({}, uploaded, { main: true }) });
+    }
+    if (!uploaded.detail) {
+      await uploadGroup(folderName, payload.images.detail, DETAIL_PREFIX, "详情图");
+      await saveState({ uploaded: Object.assign({}, uploaded, { detail: true }) });
+    }
     const skuUrls = (payload.skus || []).map((s) => s.url).filter(Boolean);
-    if (skuUrls.length) await uploadGroup(folderName, skuUrls, SKU_PREFIX, "SKU 图");
+    if (skuUrls.length && !uploaded.sku) {
+      await uploadGroup(folderName, skuUrls, SKU_PREFIX, "SKU 图");
+      await saveState({ uploaded: Object.assign({}, uploaded, { sku: true }) });
+    }
     await saveState({ step: "create" });
     setStatus("图片已存入文件夹，正在打开商品发布页…");
     await pace();
@@ -676,6 +912,18 @@
         return;
       }
       let step = state.step || "folder";
+      const href = ROOT.location ? String(ROOT.location.href || "") : "";
+      const pictureStep = step === "folder" || step === "upload";
+      if (pictureStep && href.indexOf("/app-system/pictureSpace") < 0) {
+        setStatus("正在跳转到图片空间…");
+        ROOT.location.assign(ARK_PICTURE_SPACE_URL);
+        return;
+      }
+      if (!pictureStep && href.indexOf("/app-item/good/create") < 0) {
+        setStatus("正在跳转到商品发布页…");
+        ROOT.location.assign(ARK_CREATE_URL);
+        return;
+      }
       let guard = 0;
       while (step !== "done" && guard++ < 12) {
         if (await checkAbort()) break;

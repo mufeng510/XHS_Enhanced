@@ -24,6 +24,24 @@ function load() {
   return context.__XHS_ENHANCED_TEST_API__;
 }
 
+test('toListingImageUrl rewrites only the format segment and keeps signed query params', () => {
+  const api = load();
+  const webp = 'https://mall-i1.xhscdn.com/arkgoods/abc?x-s=sign&imageView2/2/w/1080/format/webp/q/80';
+  const png = api.toListingImageUrl(webp);
+  assert.ok(png.includes('format/png'));
+  assert.ok(png.includes('x-s=sign'));
+  assert.ok(!/format\/webp/.test(png));
+  assert.equal(api.toListingImageUrl('https://x.test/a.jpg'), 'https://x.test/a.jpg?imageView2/2/format/png');
+});
+
+test('extractProductTitle reads the product title, not document.title', () => {
+  const api = load();
+  const label = { textContent: '商品名称', parentElement: { querySelector: () => ({ textContent: 'MagicdollCraft·原创·可爱生肖羊挂件' }) } };
+  const doc = { querySelectorAll: () => [label] };
+  assert.equal(api.extractProductTitle(doc), 'MagicdollCraft·原创·可爱生肖羊挂件');
+  assert.equal(api.extractProductTitle({ querySelectorAll: () => [] }), '');
+});
+
 test('buildListingTitle cuts brand prefix at the middle dot and caps at 60', () => {
   const api = load();
   assert.equal(api.buildListingTitle('MagicdollCraft·原创·可爱生肖羊挂件'), '原创·可爱生肖羊挂件');

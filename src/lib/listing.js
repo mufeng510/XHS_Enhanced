@@ -9,6 +9,7 @@ export const LISTING_PAYLOAD_KEY = 'xhs-enhanced:listing-payload';
 export const LISTING_STATE_KEY = 'xhs-enhanced:listing-state';
 export const LISTING_ABORT_KEY = 'xhs-enhanced:listing-abort';
 export const LISTING_START_MESSAGE = 'xhs-enhanced:listing-start';
+export const LISTING_INJECT_FILES_MESSAGE = 'xhs-enhanced:listing-inject-files';
 
 export const ARK_PICTURE_SPACE_URL = 'https://ark.xiaohongshu.com/app-system/pictureSpace';
 export const ARK_CREATE_URL = 'https://ark.xiaohongshu.com/app-item/good/create';
@@ -39,6 +40,26 @@ export function listingStamp(now) {
     + '_'
     + pad2(date.getHours())
     + pad2(date.getMinutes());
+}
+
+// 与下载功能同一语义：把 imageView2 里的 format 改成 png（高清无损），但保留
+// 原查询串的其它参数（签名等），避免 toHDGoodsUrl 整段替换 query 破坏签名。
+export function toListingImageUrl(url) {
+  const text = String(url || '');
+  if (!/^https?:\/\//i.test(text)) return text;
+  if (/format\/(webp|avif|heic)/i.test(text)) {
+    return text.replace(/format\/(webp|avif|heic)/i, 'format/png');
+  }
+  return /[?]/.test(text) ? text : text + '?imageView2/2/format/png';
+}
+
+// 商品页 document.title 只是「商品详情」；真正标题在「商品名称」列表项里。
+export function extractProductTitle(doc) {
+  if (!doc || typeof doc.querySelectorAll !== 'function') return '';
+  const labels = Array.from(doc.querySelectorAll('p.name'));
+  const label = labels.find(el => normalizeSpace(el.textContent) === '商品名称');
+  const value = label && label.parentElement ? label.parentElement.querySelector('p.text') : null;
+  return value ? normalizeSpace(value.textContent) : '';
 }
 
 // 用户规则：采集到的标题在「·」处截断，去掉首段品牌名；再按 ark 的 60 字上限截断。

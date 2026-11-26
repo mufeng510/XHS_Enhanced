@@ -39,11 +39,17 @@ import { fetchBytes } from '../lib/remote.js';
 import { buildZip, splitZipEntries, MAX_ZIP_BYTES } from '../lib/zip.js';
 import { triggerCoverDownload } from '../lib/cover.js';
 import {
+  extForImage, createImageBitmapSafe, sourceDimensions,
+  imageSize, canvasToBlob, compressGoodsImageToLimit
+} from '../lib/goods-image.js';
+import {
   LISTING_PAYLOAD_KEY,
-  LISTING_START_MESSAGE,
+  LISTING_STATE_KEY, LISTING_ABORT_KEY, ARK_PICTURE_SPACE_URL,
   buildListingPayload,
   extractDisplayedPrice,
-  extractSkuPrices
+  extractSkuPrices,
+  extractProductTitle,
+  toListingImageUrl
 } from '../lib/listing.js';
 
 const ROOT = getRoot();
@@ -205,116 +211,6 @@ function rescan(silent) {
   return currentImages.length;
 }
 
-function extForImage(bytes, contentType, url) {
-  const sniffed = bytes ? sniffImageMimeFromBytes(bytes) : '';
-  if (sniffed) return extensionForMime(sniffed);
-  const fromType = String(contentType || '').split(';')[0].trim();
-  if (/image\//.test(fromType)) return extensionForMime(fromType);
-  const match = String(url || '').match(/\.(png|jpe?g|webp|gif|avif|heic)(?:[!?#]|$)/i);
-  if (match && match[1]) return match[1].toLowerCase().replace('jpeg', 'jpg');
-  return formatMode === 'jpeg' ? 'jpg' : 'png';
-}
-
-// Decode an image blob with createImageBitmap, falling back to <img>+objectURL.
-// Returns null when the bytes cannot be decoded (e.g. HEIC outside a HEIC-
-// capable browser) — callers then keep the original bytes.
-function createImageBitmapSafe(bytes) {
-  const source = bytes && bytes.length ? new Blob([bytes]) : null;
-  if (!source) return Promise.resolve(null);
-  if (typeof createImageBitmap === 'function') {
-    return createImageBitmap(source).then(bitmap => bitmap || null, () => null);
-  }
-  return new Promise(resolve => {
-    try {
-      const url = URL.createObjectURL(source);
-      const img = new Image();
-      img.onload = () => { try { URL.revokeObjectURL(url); } catch (_) {} resolve(img); };
-      img.onerror = () => { try { URL.revokeObjectURL(url); } catch (_) {} resolve(null); };
-      img.src = url;
-    } catch (_) {
-      resolve(null);
-    }
-  });
-}
-
-function sourceDimensions(source) {
-  const width = Number(source && (source.width || source.naturalWidth)) || 0;
-  const height = Number(source && (source.height || source.naturalHeight)) || 0;
-  return { width, height };
-}
-
-async function imageSize(bytes) {
-  const source = await createImageBitmapSafe(bytes);
-  if (!source) return {};
-  const size = sourceDimensions(source);
-  try { if (source.close) source.close(); } catch (_) {}
-  return size;
-}
-
-function canvasToBlob(canvas, type, quality) {
-  return new Promise(resolve => {
-    try {
-      if (typeof canvas.convertToBlob === 'function') {
-        canvas.convertToBlob({ type, quality }).then(b => resolve(b || null), () => resolve(null));
-        return;
-      }
-      if (typeof canvas.toBlob === 'function') {
-        canvas.toBlob(b => resolve(b || null), type, quality);
-        return;
-      }
-      resolve(null);
-    } catch (_) {
-      resolve(null);
-    }
-  });
-}
-
-function canvasToJpegBlob(canvas, quality) {
-  return canvasToBlob(canvas, 'image/jpeg', quality);
-}
-
-// Re-encode to JPEG, lowering quality step by step, then shrinking dimensions
-// progressively, until the blob fits GOODS_COMPRESS_MAX_BYTES (or we run out
-// of room and keep the best effort).
-async function compressGoodsImageToLimit(bytes) {
-  const source = await createImageBitmapSafe(bytes);
-  if (!source) return null;
-  const { width, height } = sourceDimensions(source);
-  if (!width || !height) {
-    try { if (source.close) source.close(); } catch (_) {}
-    return null;
-  }
-  let bestBlob = null;
-  const attempt = async (w, h) => {
-    let canvas;
-    try {
-      if (typeof OffscreenCanvas === 'function') canvas = new OffscreenCanvas(w, h);
-      else if (ROOT.document) { canvas = ROOT.document.createElement('canvas'); canvas.width = w; canvas.height = h; }
-      else return null;
-    } catch (_) { return null; }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    try { ctx.drawImage(source, 0, 0, w, h); } catch (_) { return null; }
-    for (const quality of JPEG_QUALITY_LADDER) {
-      const blob = await canvasToJpegBlob(canvas, quality);
-      if (!blob) continue;
-      if (!bestBlob || blob.size < bestBlob.size) bestBlob = blob;
-      if (blob.size <= GOODS_COMPRESS_MAX_BYTES) return blob;
-    }
-    return null;
-  };
-  let blob = await attempt(width, height);
-  if (!blob) {
-    let factor = SCALE_DOWN_FACTOR;
-    while (!blob && factor >= SCALE_DOWN_MIN) {
-      const dims = scaledDimensions(width, height, factor);
-      blob = await attempt(dims.width, dims.height);
-      factor = Math.round((factor - 0.15) * 100) / 100;
-    }
-  }
-  try { if (source.close) source.close(); } catch (_) {}
-  return blob || bestBlob;
-}
 
 // ---- SKU 规格图 -----------------------------------------------------------
 // 选规格面板每次打开都会请求 /toc/variant，响应里 template_data[] 同时带
@@ -694,7 +590,7 @@ async function stitchDetailGroup(entries) {
   const sources = [];
   try {
     for (const entry of entries) {
-      const source = await createImageBitmapSafe(entry && entry.bytes);
+      const source = await createImageBitmapSafe(entry && entry.bytes, ROOT);
       if (!source) return null;
       sources.push(source);
     }
@@ -740,17 +636,17 @@ async function stitchDetailGroup(entries) {
 async function packEntry(url, res, section, skuName) {
   const bytes = res && res.ok && res.bytes && res.bytes.length ? res.bytes : null;
   if (!bytes) return { entry: null };
-  const ext = extForImage(bytes, res.contentType, url);
+  const ext = extForImage(bytes, res.contentType, url, formatMode, ROOT);
   const common = { name: '', ext, section, skuName: skuName || '' };
   if (section === 'detail') {
-    const size = await imageSize(bytes);
+    const size = await imageSize(bytes, ROOT);
     if (size.width && size.height) {
       common.width = size.width;
       common.height = size.height;
     }
   }
   if (shouldCompressGoodsImage(section, bytes.length, compressMainEnabled)) {
-    const blob = await compressGoodsImageToLimit(bytes);
+    const blob = await compressGoodsImageToLimit(bytes, ROOT);
     if (blob) {
       const buffer = await blob.arrayBuffer();
       const compressed = new Uint8Array(buffer);
@@ -806,8 +702,12 @@ async function onAutoList() {
   setBusy(true);
   setStatus('正在采集上架数据…');
   try {
-    const mainUrls = currentImages.filter(item => (item.section || 'other') === 'main').map(item => item.url);
-    const detailUrls = currentImages.filter(item => (item.section || 'other') === 'detail').map(item => item.url);
+    // 复用下载功能的高清 PNG 语义（只改 format，保留签名等 query 参数），
+    // 否则拿到的是 webp，千帆图片空间只收 jpg/png。
+    const mainUrls = currentImages.filter(item => (item.section || 'other') === 'main')
+      .map(item => toListingImageUrl(item.url));
+    const detailUrls = currentImages.filter(item => (item.section || 'other') === 'detail')
+      .map(item => toListingImageUrl(item.url));
     let skuEntries = [];
     if (skuEnabled) {
       try { skuEntries = await collectSkuVariants(); } catch (_) { skuEntries = []; }
@@ -816,11 +716,11 @@ async function onAutoList() {
     const fallbackPrice = extractDisplayedPrice(ROOT.document ? ROOT.document.body.innerText : '');
     const skus = skuEntries.map((entry, index) => ({
       name: entry.skuName || '规格' + (index + 1),
-      url: entry.url,
+      url: toListingImageUrl(entry.url),
       price: variantPrices[index] || fallbackPrice
     }));
     const payload = buildListingPayload({
-      title: getGoodsTitleFromDocument(ROOT.document),
+      title: extractProductTitle(ROOT.document) || getGoodsTitleFromDocument(ROOT.document),
       goodsId: getGoodsIdFromHref(ROOT.location ? ROOT.location.pathname : '') || 'goods',
       pageUrl: ROOT.location ? String(ROOT.location.href || '') : '',
       images: { main: mainUrls, detail: detailUrls },
@@ -838,16 +738,17 @@ async function onAutoList() {
       catch (_) { resolve(); }
     });
     setStatus('已采集 ' + payload.images.main.length + ' 主图 / ' + payload.images.detail.length
-      + ' 详情图 / ' + payload.skus.length + ' SKU，正在打开千帆…');
-    try {
-      await chromeApi.runtime.sendMessage({ type: LISTING_START_MESSAGE });
-    } catch (_) {
-      setBusy(false);
-      if (autoListButton) autoListButton.disabled = false;
-      setStatus('无法打开千帆页面，请确认扩展已启用');
-      return;
-    }
-    setStatus('已打开千帆，自动上架已开始');
+      + ' 详情图 / ' + payload.skus.length + ' SKU，正在跳转到千帆…');
+    // 直接复用当前标签页跳到千帆，避免后台新开标签页带来的多标签状态竞争。
+    await new Promise(resolve => {
+      try {
+        chromeApi.storage.session.set({
+          [LISTING_STATE_KEY]: { step: 'folder', folderName: '', updatedAt: Date.now() },
+          [LISTING_ABORT_KEY]: { stop: false }
+        }, resolve);
+      } catch (_) { resolve(); }
+    });
+    ROOT.location.assign(ARK_PICTURE_SPACE_URL);
   } catch (_) {
     setStatus('采集上架数据失败');
   } finally {

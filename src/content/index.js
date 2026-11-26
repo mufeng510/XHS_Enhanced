@@ -112,11 +112,12 @@ import {
   GOODS_DETAIL_SLICE_HEIGHT
 } from '../lib/goods.js';
 import {
-  LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE,
+  LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE, LISTING_INJECT_FILES_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
   DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
   buildListingTitle, buildFolderName, listingStamp,
-  extractSkuPrices, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep
+  extractSkuPrices, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
+  extractProductTitle, toListingImageUrl
 } from '../lib/listing.js';
 import { syncGoodsPanel, removeGoodsPanel, getGoodsImagesSnapshot } from './goods.js';
 
@@ -1847,11 +1848,12 @@ let preferenceChangeHandler = null;
     buildZip, splitZipEntries, buildBatchZipFileName, buildNoteFolderName, buildImageFileName,
     buildFlatEntryName, readStoredBatchLayout,
     crc32, sanitizeFileName, createSelectionStore, SELECTION_STORAGE_KEY, normalizeBatchScope, normalizeBatchLayout,
-    LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE,
+    LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE, LISTING_INJECT_FILES_MESSAGE,
     ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
     DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
     buildListingTitle, buildFolderName, listingStamp,
     extractSkuPrices, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
+    extractProductTitle, toListingImageUrl,
     READ_ATTRIBUTES, SELECTORS
   });
 

@@ -61,7 +61,8 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - ark 表单的稳定锚点：字段容器 `[data-create-field="…"]`；图片抽屉 `img.card-image[alt]`（按上传文件名前缀选图，绕开默认「按上传时间降序」乱序）；SKU 规格图匹配弹窗输入框 `input[placeholder^="请输入规格值"]`；价格表列由 `th` 文案定位（选中物流模板后才出现「库存」列）；运费模板选项 `.d-option` + 文案。文件夹名 input `maxlength=20`；商品标题上限 60。
 - 用户确认的规则：运费模板「全国严谨基础包邮」、开售时间「不设置，手工上架开售」、库存 9999；同名文件夹才追加 `-MMDDHHmm`；标题在 `·` 处截断丢品牌首段；全自动提交（无确认闸门），但保留中止按钮 + 异常即停。
 - 售价来源：`/toc/variant` 完整响应优先（钩子已把整个 body 存在 `lastVariantBody`），页面展示的「到手价」兜底；`extractSkuPrices` 做深度容忍搜索。真机该接口响应样本尚未抓到（网络捕获占用标签页），需用 harness mock + 真机再确认字段。
-- 验证状态：check + 单测 90/90 + harness 233 断言通过；**真机端到端未跑**（需用户手动 Reload 扩展后才能加载新 manifest/bundle）。
+- 真机踩坑（已修）：标题不能取 `document.title`；CDN 是 webp 而 ark 只收 jpg/png（复用 `toListingImageUrl` + `compressGoodsImageToLimit`）；isolated world 的 File 无效且 ark CSP 禁内联 script（改 `chrome.scripting.executeScript({world:'MAIN'})`，需 scripting 权限）；一次多文件会静默失败（每批 4 张）；重名文件夹检测要看表格第 3 个单元格；ark 长时间上传会自行刷新（按组记 `state.uploaded` 续传）。一键上架改为**当前标签页跳转**，避免后台开新标签造成多标签状态竞争。
+- 验证状态：check + 单测 92/92 + harness 233 断言通过；真机已跑通「建文件夹 + 主图 10 + 详情图 28 + SKU 图 5 上传」，**表单填写到提交仍未端到端验证**（真机页面在上传后刷新）。
 
 ## 批量下载笔记图片（M1/M2，2026-11-14 实测）
 

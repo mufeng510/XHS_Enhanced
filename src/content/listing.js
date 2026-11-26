@@ -5,11 +5,13 @@
 
 import { getChrome } from '../lib/env.js';
 import { fetchBytes } from '../lib/remote.js';
+import { shouldCompressGoodsImage, GOODS_COMPRESS_MAX_BYTES } from '../lib/goods.js';
+import { extForImage, compressGoodsImageToLimit } from '../lib/goods-image.js';
 import {
-  LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY,
-  ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
+  LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY, LISTING_INJECT_FILES_MESSAGE,
+  ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
   FOLDER_NAME_MAX,
-  buildFolderName, nextStep, isListingPayload, buildListingTitle
+  buildFolderName, nextStep, isListingPayload
 } from '../lib/listing.js';
 
 const ROOT = getRootSafe();
@@ -247,45 +249,79 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-function pickExt(contentType, url) {
-  const text = String(contentType || '') + ' ' + String(url || '');
-  if (/png/.test(text)) return 'png';
-  if (/webp/.test(text)) return 'webp';
-  if (/jpeg|jpg/.test(text)) return 'jpg';
-  return 'jpg';
+// 与下载功能共用同一条管线：高清 PNG 原样保留；主图/SKU 图超过 3MB 才按
+// 下载功能的质量阶梯压缩成 JPEG（PNG 不超限时不重编码）。
+async function normalizeForUpload(bytes, contentType, url, section) {
+  const ext = extForImage(bytes, contentType, url, 'png', ROOT);
+  if (shouldCompressGoodsImage(section, bytes.length, true)) {
+    const blob = await compressGoodsImageToLimit(bytes, ROOT);
+    if (blob) {
+      const compressed = new Uint8Array(await blob.arrayBuffer());
+      if (compressed.length && compressed.length <= GOODS_COMPRESS_MAX_BYTES) {
+        return { bytes: compressed, ext: 'jpg', type: 'image/jpeg' };
+      }
+    }
+  }
+  const type = ext === 'png' ? 'image/png' : ext === 'jpg' ? 'image/jpeg'
+    : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+  return { bytes, ext, type };
 }
 
-function setFiles(input, files) {
-  if (!input || typeof DataTransfer === 'undefined') return false;
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunk = 8192;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+// 文件必须在页面世界创建：isolated world 造的 File 赋给页面的 input.files 后
+// 上传组件静默失败；ark 的 CSP 又禁止内联 script。交给后台用
+// chrome.scripting.executeScript(world:'MAIN') 注入。
+async function setFilesInPageWorld(items) {
+  const api = chromeApi();
+  if (!api || !api.runtime || typeof api.runtime.sendMessage !== 'function') return false;
   try {
-    const dt = new DataTransfer();
-    for (const file of files) dt.items.add(file);
-    input.files = dt.files;
-    input.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;
+    const res = await api.runtime.sendMessage({ type: LISTING_INJECT_FILES_MESSAGE, items });
+    return Boolean(res && res.ok);
   } catch (_) { return false; }
 }
 
-async function fetchFile(url, name) {
+async function fetchFile(url, name, section) {
   const res = await fetchBytes(url, { timeout: 30000 });
   if (!res || !res.ok || !res.bytes || !res.bytes.length) return null;
-  const ext = pickExt(res.contentType, url);
-  const type = /png/.test(ext) ? 'image/png' : /webp/.test(ext) ? 'image/webp' : 'image/jpeg';
-  return new File([res.bytes], name + '.' + ext, { type });
+  const normalized = await normalizeForUpload(res.bytes, res.contentType, url, section);
+  if (!normalized) return null;
+  return { bytes: normalized.bytes, name: name + '.' + normalized.ext, type: normalized.type };
 }
 
-async function uploadFilesToSite(files, waitText) {
-  const input = await waitFor(() => {
-    const inputs = all('input[type="file"]');
-    return inputs.length ? inputs[inputs.length - 1] : null;
-  }, 10000);
-  if (!input) throw new Error('找不到文件上传控件');
-  if (!setFiles(input, files)) throw new Error('无法注入文件');
-  if (waitText) {
-    const ok = await waitFor(() => textOf(doc().body).includes(waitText), 90000, 300);
-    if (!ok) throw new Error('上传未成功：' + waitText);
+// 一次塞太多文件该上传组件会静默失败；分批 4 张，每批确认成功后再「继续添加图片」。
+const UPLOAD_BATCH_SIZE = 4;
+
+async function uploadFilesToSite(files, label) {
+  let uploaded = 0;
+  for (let offset = 0; offset < files.length; offset += UPLOAD_BATCH_SIZE) {
+    const batch = files.slice(offset, offset + UPLOAD_BATCH_SIZE);
+    if (offset > 0) {
+      const dialog = await waitFor(() => currentDialog(), 8000);
+      await clickTextWhenReady('button', '继续添加图片', 10000, dialog);
+    }
+    const items = batch.map(item => ({
+      b64: bytesToBase64(item.bytes), name: item.name, type: item.type
+    }));
+    if (!await setFilesInPageWorld(items)) throw new Error('无法注入文件');
+    const expected = uploaded + batch.length;
+    const ok = await waitFor(() => {
+      const dialog = currentDialog();
+      if (!dialog) return false;
+      const match = textOf(dialog).match(/成功上传\s*(\d+)\s*个文件/);
+      return Boolean(match && Number(match[1]) >= expected);
+    }, 90000, 300);
+    if (!ok) throw new Error(label + ' 上传未完成（' + expected + ' 张）');
+    uploaded = expected;
   }
-  return true;
+  return uploaded;
 }
 
 function closeUploadDialog() {
@@ -295,24 +331,57 @@ function closeUploadDialog() {
 
 // ---- 图片空间：建文件夹 + 上传 -------------------------------------------
 
+// 侧栏 li 与列表表格都可能包含文件夹名；两处都看，避免漏判导致重名报错。
 function folderNames() {
-  return all('li').map(li => textOf(li)).filter(Boolean);
+  const names = new Set();
+  for (const li of all('li')) {
+    const text = textOf(li);
+    if (text) names.add(text);
+  }
+  for (const row of all('table tr')) {
+    for (const cell of all('td, th', row)) {
+      const text = textOf(cell);
+      // 只收看起来像名字的短文本，避免把「移动到/删除」等操作文字算进去。
+      if (text && text.length <= 40 && !/移动到|删除|复制链接|更多操作/.test(text)) names.add(text);
+    }
+  }
+  return Array.from(names);
+}
+
+function hasDuplicateFolderError() {
+  const dialog = currentDialog();
+  const text = dialog ? textOf(dialog) : '';
+  return /已存在|重复|同名|创建失败/.test(text);
 }
 
 async function stepFolder() {
   setStatus('正在创建图片文件夹…');
   paddle();
-  const baseTitle = buildListingTitle(payload.title);
-  const existing = folderNames().includes(baseTitle);
-  const folderName = buildFolderName(baseTitle, existing, new Date()).slice(0, FOLDER_NAME_MAX);
-  await clickTextWhenReady('button', '新建文件夹');
-  const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 8000);
-  if (!input) throw new Error('新建文件夹弹窗未出现');
-  setInputValue(input, folderName);
-  await pace();
-  const dialog = currentDialog();
-  if (!clickText('button', '确定', dialog)) throw new Error('无法确认新建文件夹');
-  await waitFor(() => folderNames().includes(folderName), 10000);
+  // payload.title 已经按「·」截断过，这里不能再截一次。
+  const baseTitle = payload.title;
+  let folderName = buildFolderName(baseTitle, folderNames().includes(baseTitle), new Date());
+  let created = false;
+  for (let attempt = 0; attempt < 2 && !created; attempt += 1) {
+    await clickTextWhenReady('button', '新建文件夹');
+    const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 8000);
+    if (!input) throw new Error('新建文件夹弹窗未出现');
+    setInputValue(input, folderName);
+    await pace();
+    const dialog = currentDialog();
+    if (!clickText('button', '确定', dialog)) throw new Error('无法确认新建文件夹');
+    await delay(1200);
+    if (hasDuplicateFolderError()) {
+      // 同名报错：追加时间戳重试一次，并清掉旧的错误提示影响。
+      appendLog('文件夹重名，改用带时间戳的名称重试');
+      folderName = buildFolderName(baseTitle, true, new Date());
+      const cancel = currentDialog();
+      if (cancel) clickText('button', '取消', cancel);
+      await delay(400);
+      continue;
+    }
+    created = await waitFor(() => folderNames().includes(folderName), 8000, 200);
+  }
+  if (!created) throw new Error('无法创建文件夹（可能重名）');
   await saveState({ step: 'upload', folderName });
   appendLog('文件夹：' + folderName);
   return 'upload';
@@ -328,7 +397,8 @@ async function uploadGroup(folderName, urls, prefix, label) {
   await clickTextWhenReady('button', '上传本地图片');
   const files = [];
   for (let i = 0; i < urls.length; i += 1) {
-    const file = await fetchFile(urls[i], prefix + pad2(i + 1));
+    const section = prefix === SKU_PREFIX ? 'sku' : prefix === DETAIL_PREFIX ? 'detail' : 'main';
+    const file = await fetchFile(urls[i], prefix + pad2(i + 1), section);
     if (file) files.push(file);
     if ((i + 1) % 5 === 0) await pace();
   }
@@ -336,7 +406,8 @@ async function uploadGroup(folderName, urls, prefix, label) {
     closeUploadDialog();
     throw new Error(label + ' 图片全部下载失败');
   }
-  await uploadFilesToSite(files, '上传成功');
+  appendLog(label + ' 待上传 ' + files.length + ' 张，首张 ' + files[0].name + ' ' + files[0].bytes.length + 'B');
+  await uploadFilesToSite(files, label);
   await pace();
   closeUploadDialog();
   appendLog(label + ' 上传 ' + files.length + ' 张');
@@ -344,12 +415,23 @@ async function uploadGroup(folderName, urls, prefix, label) {
 }
 
 async function stepUpload() {
-  const folderName = state.folderName || buildFolderName(buildListingTitle(payload.title), false, new Date());
+  const folderName = state.folderName || buildFolderName(payload.title, false, new Date());
+  // ark 页面长时间上传后可能自行刷新；按组记录进度，刷新后从下一组继续。
+  const uploaded = state.uploaded && typeof state.uploaded === 'object' ? state.uploaded : {};
   setStatus('正在把图片存入文件夹…');
-  await uploadGroup(folderName, payload.images.main, MAIN_PREFIX, '主图');
-  await uploadGroup(folderName, payload.images.detail, DETAIL_PREFIX, '详情图');
+  if (!uploaded.main) {
+    await uploadGroup(folderName, payload.images.main, MAIN_PREFIX, '主图');
+    await saveState({ uploaded: Object.assign({}, uploaded, { main: true }) });
+  }
+  if (!uploaded.detail) {
+    await uploadGroup(folderName, payload.images.detail, DETAIL_PREFIX, '详情图');
+    await saveState({ uploaded: Object.assign({}, uploaded, { detail: true }) });
+  }
   const skuUrls = (payload.skus || []).map(s => s.url).filter(Boolean);
-  if (skuUrls.length) await uploadGroup(folderName, skuUrls, SKU_PREFIX, 'SKU 图');
+  if (skuUrls.length && !uploaded.sku) {
+    await uploadGroup(folderName, skuUrls, SKU_PREFIX, 'SKU 图');
+    await saveState({ uploaded: Object.assign({}, uploaded, { sku: true }) });
+  }
   await saveState({ step: 'create' });
   setStatus('图片已存入文件夹，正在打开商品发布页…');
   await pace();
@@ -592,6 +674,19 @@ async function run() {
       return;
     }
     let step = state.step || 'folder';
+    // 背景可能在新标签页打开，也可能复用旧标签页：确保当前步骤在正确的页面上跑。
+    const href = ROOT.location ? String(ROOT.location.href || '') : '';
+    const pictureStep = step === 'folder' || step === 'upload';
+    if (pictureStep && href.indexOf('/app-system/pictureSpace') < 0) {
+      setStatus('正在跳转到图片空间…');
+      ROOT.location.assign(ARK_PICTURE_SPACE_URL);
+      return;
+    }
+    if (!pictureStep && href.indexOf('/app-item/good/create') < 0) {
+      setStatus('正在跳转到商品发布页…');
+      ROOT.location.assign(ARK_CREATE_URL);
+      return;
+    }
     let guard = 0;
     while (step !== 'done' && guard++ < 12) {
       if (await checkAbort()) break;

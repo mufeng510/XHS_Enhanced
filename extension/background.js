@@ -19,9 +19,7 @@
   })();
 
   // src/lib/listing.js
-  var LISTING_STATE_KEY = "xhs-enhanced:listing-state";
-  var LISTING_START_MESSAGE = "xhs-enhanced:listing-start";
-  var ARK_PICTURE_SPACE_URL = "https://ark.xiaohongshu.com/app-system/pictureSpace";
+  var LISTING_INJECT_FILES_MESSAGE = "xhs-enhanced:listing-inject-files";
   var SKU_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
   var SKU_IMAGE_RATIOS = Object.freeze([[1, 1], [3, 4]]);
   var LISTING_STEPS = Object.freeze([
@@ -232,10 +230,35 @@
       handleFetch(message, sender || {}).then(sendResponse, () => sendResponse({ ok: false, status: 0, error: "network" }));
       return true;
     }
-    if (message.type === LISTING_START_MESSAGE) {
+    if (message.type === LISTING_INJECT_FILES_MESSAGE) {
       const api = typeof chrome !== "undefined" ? chrome : null;
-      const reset = api && api.storage && api.storage.session && api.storage.session.set ? api.storage.session.set({ [LISTING_STATE_KEY]: { step: "folder", updatedAt: Date.now() } }) : Promise.resolve();
-      Promise.resolve(reset).then(() => api && api.tabs && api.tabs.create ? api.tabs.create({ url: ARK_PICTURE_SPACE_URL }) : null).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+      const tabId = sender && sender.tab && sender.tab.id;
+      if (!api || !api.scripting || !api.scripting.executeScript || !tabId) {
+        sendResponse({ ok: false, error: "scripting unavailable" });
+        return false;
+      }
+      api.scripting.executeScript({
+        target: { tabId },
+        world: "MAIN",
+        func: (items) => {
+          const inputs = document.querySelectorAll("input[type=file]");
+          const input = inputs[inputs.length - 1];
+          if (!input) return false;
+          const dt = new DataTransfer();
+          for (const it of items) {
+            const bin = atob(it.b64);
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i += 1) arr[i] = bin.charCodeAt(i);
+            dt.items.add(new File([arr], it.name, { type: it.type }));
+          }
+          input.files = dt.files;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        },
+        args: [message.items || []]
+      }).then((results) => {
+        sendResponse({ ok: Boolean(results && results[0] && results[0].result) });
+      }, () => sendResponse({ ok: false }));
       return true;
     }
     if (message.type === COLLECT_NOTE_VIA_TAB_MESSAGE) {

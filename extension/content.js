@@ -1969,7 +1969,9 @@
   // src/lib/listing.js
   var LISTING_PAYLOAD_KEY = "xhs-enhanced:listing-payload";
   var LISTING_STATE_KEY = "xhs-enhanced:listing-state";
+  var LISTING_ABORT_KEY = "xhs-enhanced:listing-abort";
   var LISTING_START_MESSAGE = "xhs-enhanced:listing-start";
+  var LISTING_INJECT_FILES_MESSAGE = "xhs-enhanced:listing-inject-files";
   var ARK_PICTURE_SPACE_URL = "https://ark.xiaohongshu.com/app-system/pictureSpace";
   var ARK_CREATE_URL = "https://ark.xiaohongshu.com/app-item/good/create";
   var SHIPPING_TEMPLATE = "全国严谨基础包邮";
@@ -1997,6 +1999,21 @@
   function listingStamp(now) {
     const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
     return String(date.getFullYear()) + pad23(date.getMonth() + 1) + pad23(date.getDate()) + "_" + pad23(date.getHours()) + pad23(date.getMinutes());
+  }
+  function toListingImageUrl(url) {
+    const text = String(url || "");
+    if (!/^https?:\/\//i.test(text)) return text;
+    if (/format\/(webp|avif|heic)/i.test(text)) {
+      return text.replace(/format\/(webp|avif|heic)/i, "format/png");
+    }
+    return /[?]/.test(text) ? text : text + "?imageView2/2/format/png";
+  }
+  function extractProductTitle(doc) {
+    if (!doc || typeof doc.querySelectorAll !== "function") return "";
+    const labels = Array.from(doc.querySelectorAll("p.name"));
+    const label = labels.find((el) => normalizeSpace(el.textContent) === "商品名称");
+    const value = label && label.parentElement ? label.parentElement.querySelector("p.text") : null;
+    return value ? normalizeSpace(value.textContent) : "";
   }
   function buildListingTitle(rawTitle, maxLength = TITLE_MAX) {
     const text = normalizeSpace(rawTitle || "");
@@ -2092,6 +2109,137 @@
     const index = LISTING_STEPS.indexOf(step);
     if (index < 0 || index >= LISTING_STEPS.length - 1) return "done";
     return LISTING_STEPS[index + 1];
+  }
+
+  // src/lib/goods-image.js
+  function extForImage(bytes, contentType, url, defaultFormat = "png", root = null) {
+    const sniffed = bytes ? sniffImageMimeFromBytes(bytes) : "";
+    if (sniffed) return extensionForMime(sniffed);
+    const fromType = String(contentType || "").split(";")[0].trim();
+    if (/image\//.test(fromType)) return extensionForMime(fromType);
+    const match = String(url || "").match(/\.(png|jpe?g|webp|gif|avif|heic)(?:[!?#]|$)/i);
+    if (match && match[1]) return match[1].toLowerCase().replace("jpeg", "jpg");
+    return defaultFormat === "jpeg" ? "jpg" : "png";
+  }
+  function createImageBitmapSafe(bytes, root = null) {
+    const source = bytes && bytes.length ? new Blob([bytes]) : null;
+    if (!source) return Promise.resolve(null);
+    if (typeof createImageBitmap === "function") {
+      return createImageBitmap(source).then((bitmap) => bitmap || null, () => null);
+    }
+    return new Promise((resolve) => {
+      try {
+        const scope = root || globalThis;
+        const url = scope.URL.createObjectURL(source);
+        const img = new scope.Image();
+        img.onload = () => {
+          try {
+            scope.URL.revokeObjectURL(url);
+          } catch (_) {
+          }
+          resolve(img);
+        };
+        img.onerror = () => {
+          try {
+            scope.URL.revokeObjectURL(url);
+          } catch (_) {
+          }
+          resolve(null);
+        };
+        img.src = url;
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+  function sourceDimensions(source) {
+    const width = Number(source && (source.width || source.naturalWidth)) || 0;
+    const height = Number(source && (source.height || source.naturalHeight)) || 0;
+    return { width, height };
+  }
+  async function imageSize(bytes, root = null) {
+    const source = await createImageBitmapSafe(bytes, root);
+    if (!source) return {};
+    const size = sourceDimensions(source);
+    try {
+      if (source.close) source.close();
+    } catch (_) {
+    }
+    return size;
+  }
+  function canvasToBlob2(canvas, type, quality) {
+    return new Promise((resolve) => {
+      try {
+        if (typeof canvas.convertToBlob === "function") {
+          canvas.convertToBlob({ type, quality }).then((b) => resolve(b || null), () => resolve(null));
+          return;
+        }
+        if (typeof canvas.toBlob === "function") {
+          canvas.toBlob((b) => resolve(b || null), type, quality);
+          return;
+        }
+        resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+  function canvasToJpegBlob(canvas, quality) {
+    return canvasToBlob2(canvas, "image/jpeg", quality);
+  }
+  async function compressGoodsImageToLimit(bytes, root = null) {
+    const source = await createImageBitmapSafe(bytes, root);
+    if (!source) return null;
+    const { width, height } = sourceDimensions(source);
+    if (!width || !height) {
+      try {
+        if (source.close) source.close();
+      } catch (_) {
+      }
+      return null;
+    }
+    let bestBlob = null;
+    const attempt = async (w, h) => {
+      let canvas;
+      try {
+        if (typeof OffscreenCanvas === "function") canvas = new OffscreenCanvas(w, h);
+        else if (root && root.document) {
+          canvas = root.document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+        } else return null;
+      } catch (_) {
+        return null;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      try {
+        ctx.drawImage(source, 0, 0, w, h);
+      } catch (_) {
+        return null;
+      }
+      for (const quality of JPEG_QUALITY_LADDER) {
+        const blob2 = await canvasToJpegBlob(canvas, quality);
+        if (!blob2) continue;
+        if (!bestBlob || blob2.size < bestBlob.size) bestBlob = blob2;
+        if (blob2.size <= GOODS_COMPRESS_MAX_BYTES) return blob2;
+      }
+      return null;
+    };
+    let blob = await attempt(width, height);
+    if (!blob) {
+      let factor = SCALE_DOWN_FACTOR;
+      while (!blob && factor >= SCALE_DOWN_MIN) {
+        const dims = scaledDimensions(width, height, factor);
+        blob = await attempt(dims.width, dims.height);
+        factor = Math.round((factor - 0.15) * 100) / 100;
+      }
+    }
+    try {
+      if (source.close) source.close();
+    } catch (_) {
+    }
+    return blob || bestBlob;
   }
 
   // src/content/goods.js
@@ -2232,134 +2380,6 @@
     updateCountLabel();
     if (!silent) setStatus(currentImages.length ? "扫描完成：" + currentImages.length + " 张" : COUNT_NONE);
     return currentImages.length;
-  }
-  function extForImage(bytes, contentType, url) {
-    const sniffed = bytes ? sniffImageMimeFromBytes(bytes) : "";
-    if (sniffed) return extensionForMime(sniffed);
-    const fromType = String(contentType || "").split(";")[0].trim();
-    if (/image\//.test(fromType)) return extensionForMime(fromType);
-    const match = String(url || "").match(/\.(png|jpe?g|webp|gif|avif|heic)(?:[!?#]|$)/i);
-    if (match && match[1]) return match[1].toLowerCase().replace("jpeg", "jpg");
-    return formatMode === "jpeg" ? "jpg" : "png";
-  }
-  function createImageBitmapSafe(bytes) {
-    const source = bytes && bytes.length ? new Blob([bytes]) : null;
-    if (!source) return Promise.resolve(null);
-    if (typeof createImageBitmap === "function") {
-      return createImageBitmap(source).then((bitmap) => bitmap || null, () => null);
-    }
-    return new Promise((resolve) => {
-      try {
-        const url = URL.createObjectURL(source);
-        const img = new Image();
-        img.onload = () => {
-          try {
-            URL.revokeObjectURL(url);
-          } catch (_) {
-          }
-          resolve(img);
-        };
-        img.onerror = () => {
-          try {
-            URL.revokeObjectURL(url);
-          } catch (_) {
-          }
-          resolve(null);
-        };
-        img.src = url;
-      } catch (_) {
-        resolve(null);
-      }
-    });
-  }
-  function sourceDimensions(source) {
-    const width = Number(source && (source.width || source.naturalWidth)) || 0;
-    const height = Number(source && (source.height || source.naturalHeight)) || 0;
-    return { width, height };
-  }
-  async function imageSize(bytes) {
-    const source = await createImageBitmapSafe(bytes);
-    if (!source) return {};
-    const size = sourceDimensions(source);
-    try {
-      if (source.close) source.close();
-    } catch (_) {
-    }
-    return size;
-  }
-  function canvasToBlob2(canvas, type, quality) {
-    return new Promise((resolve) => {
-      try {
-        if (typeof canvas.convertToBlob === "function") {
-          canvas.convertToBlob({ type, quality }).then((b) => resolve(b || null), () => resolve(null));
-          return;
-        }
-        if (typeof canvas.toBlob === "function") {
-          canvas.toBlob((b) => resolve(b || null), type, quality);
-          return;
-        }
-        resolve(null);
-      } catch (_) {
-        resolve(null);
-      }
-    });
-  }
-  function canvasToJpegBlob(canvas, quality) {
-    return canvasToBlob2(canvas, "image/jpeg", quality);
-  }
-  async function compressGoodsImageToLimit(bytes) {
-    const source = await createImageBitmapSafe(bytes);
-    if (!source) return null;
-    const { width, height } = sourceDimensions(source);
-    if (!width || !height) {
-      try {
-        if (source.close) source.close();
-      } catch (_) {
-      }
-      return null;
-    }
-    let bestBlob = null;
-    const attempt = async (w, h) => {
-      let canvas;
-      try {
-        if (typeof OffscreenCanvas === "function") canvas = new OffscreenCanvas(w, h);
-        else if (ROOT.document) {
-          canvas = ROOT.document.createElement("canvas");
-          canvas.width = w;
-          canvas.height = h;
-        } else return null;
-      } catch (_) {
-        return null;
-      }
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
-      try {
-        ctx.drawImage(source, 0, 0, w, h);
-      } catch (_) {
-        return null;
-      }
-      for (const quality of JPEG_QUALITY_LADDER) {
-        const blob2 = await canvasToJpegBlob(canvas, quality);
-        if (!blob2) continue;
-        if (!bestBlob || blob2.size < bestBlob.size) bestBlob = blob2;
-        if (blob2.size <= GOODS_COMPRESS_MAX_BYTES) return blob2;
-      }
-      return null;
-    };
-    let blob = await attempt(width, height);
-    if (!blob) {
-      let factor = SCALE_DOWN_FACTOR;
-      while (!blob && factor >= SCALE_DOWN_MIN) {
-        const dims = scaledDimensions(width, height, factor);
-        blob = await attempt(dims.width, dims.height);
-        factor = Math.round((factor - 0.15) * 100) / 100;
-      }
-    }
-    try {
-      if (source.close) source.close();
-    } catch (_) {
-    }
-    return blob || bestBlob;
   }
   function installSkuNetworkHook() {
     const doc = ROOT.document;
@@ -2743,7 +2763,7 @@
     const sources = [];
     try {
       for (const entry of entries) {
-        const source = await createImageBitmapSafe(entry && entry.bytes);
+        const source = await createImageBitmapSafe(entry && entry.bytes, ROOT);
         if (!source) return null;
         sources.push(source);
       }
@@ -2789,17 +2809,17 @@
   async function packEntry(url, res, section, skuName) {
     const bytes = res && res.ok && res.bytes && res.bytes.length ? res.bytes : null;
     if (!bytes) return { entry: null };
-    const ext = extForImage(bytes, res.contentType, url);
+    const ext = extForImage(bytes, res.contentType, url, formatMode, ROOT);
     const common = { name: "", ext, section, skuName: skuName || "" };
     if (section === "detail") {
-      const size = await imageSize(bytes);
+      const size = await imageSize(bytes, ROOT);
       if (size.width && size.height) {
         common.width = size.width;
         common.height = size.height;
       }
     }
     if (shouldCompressGoodsImage(section, bytes.length, compressMainEnabled)) {
-      const blob = await compressGoodsImageToLimit(bytes);
+      const blob = await compressGoodsImageToLimit(bytes, ROOT);
       if (blob) {
         const buffer = await blob.arrayBuffer();
         const compressed = new Uint8Array(buffer);
@@ -2846,8 +2866,8 @@
     setBusy(true);
     setStatus("正在采集上架数据…");
     try {
-      const mainUrls = currentImages.filter((item) => (item.section || "other") === "main").map((item) => item.url);
-      const detailUrls = currentImages.filter((item) => (item.section || "other") === "detail").map((item) => item.url);
+      const mainUrls = currentImages.filter((item) => (item.section || "other") === "main").map((item) => toListingImageUrl(item.url));
+      const detailUrls = currentImages.filter((item) => (item.section || "other") === "detail").map((item) => toListingImageUrl(item.url));
       let skuEntries = [];
       if (skuEnabled) {
         try {
@@ -2860,11 +2880,11 @@
       const fallbackPrice = extractDisplayedPrice(ROOT.document ? ROOT.document.body.innerText : "");
       const skus = skuEntries.map((entry, index) => ({
         name: entry.skuName || "规格" + (index + 1),
-        url: entry.url,
+        url: toListingImageUrl(entry.url),
         price: variantPrices[index] || fallbackPrice
       }));
       const payload = buildListingPayload({
-        title: getGoodsTitleFromDocument(ROOT.document),
+        title: extractProductTitle(ROOT.document) || getGoodsTitleFromDocument(ROOT.document),
         goodsId: getGoodsIdFromHref(ROOT.location ? ROOT.location.pathname : "") || "goods",
         pageUrl: ROOT.location ? String(ROOT.location.href || "") : "",
         images: { main: mainUrls, detail: detailUrls },
@@ -2884,16 +2904,18 @@
           resolve();
         }
       });
-      setStatus("已采集 " + payload.images.main.length + " 主图 / " + payload.images.detail.length + " 详情图 / " + payload.skus.length + " SKU，正在打开千帆…");
-      try {
-        await chromeApi.runtime.sendMessage({ type: LISTING_START_MESSAGE });
-      } catch (_) {
-        setBusy(false);
-        if (autoListButton) autoListButton.disabled = false;
-        setStatus("无法打开千帆页面，请确认扩展已启用");
-        return;
-      }
-      setStatus("已打开千帆，自动上架已开始");
+      setStatus("已采集 " + payload.images.main.length + " 主图 / " + payload.images.detail.length + " 详情图 / " + payload.skus.length + " SKU，正在跳转到千帆…");
+      await new Promise((resolve) => {
+        try {
+          chromeApi.storage.session.set({
+            [LISTING_STATE_KEY]: { step: "folder", folderName: "", updatedAt: Date.now() },
+            [LISTING_ABORT_KEY]: { stop: false }
+          }, resolve);
+        } catch (_) {
+          resolve();
+        }
+      });
+      ROOT.location.assign(ARK_PICTURE_SPACE_URL);
     } catch (_) {
       setStatus("采集上架数据失败");
     } finally {
@@ -4794,6 +4816,7 @@
     LISTING_PAYLOAD_KEY,
     LISTING_STATE_KEY,
     LISTING_START_MESSAGE,
+    LISTING_INJECT_FILES_MESSAGE,
     ARK_PICTURE_SPACE_URL,
     ARK_CREATE_URL,
     SHIPPING_TEMPLATE,
@@ -4809,6 +4832,8 @@
     buildListingPayload,
     isListingPayload,
     nextStep,
+    extractProductTitle,
+    toListingImageUrl,
     READ_ATTRIBUTES,
     SELECTORS
   });

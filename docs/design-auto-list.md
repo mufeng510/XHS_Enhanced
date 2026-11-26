@@ -135,7 +135,16 @@ ark 页 content script（新 bundle：extension/listing.js）
 - goods 面板新增 `#xhs-enhanced-goods-auto-list`「一键上架到千帆」按钮：采集主图/详情图/SKU 图 + 售价（`/toc/variant` 响应优先，页面展示的「到手价」兜底），写 `chrome.storage.local`，后台打开图片空间。
 - 新增 `src/content/listing.js` → `extension/listing.js`，manifest 新增第二个 content_scripts 入口（`https://ark.xiaohongshu.com/*`），步骤机按 建文件夹 → 上传图片到文件夹 → 选主图/标题/类目 → 删默认详情图传详情图 → 批量设置规格图并回填 SKU 名 → 售价+库存 → 运费/开售时间 → 保存草稿/提交 执行，带进度面板与「中止」按钮，异常即停。
 - 上传时给文件加有序前缀 `Z主图_N` / `D详情图_N` / `S规格图_N`，选择抽屉里按 `img.card-image[alt]` 前缀+字典序点选，绕开「按上传时间降序」导致的乱序。
-- 验证：`npm run check` 通过；单测 90/90（新增 `tests/unit/listing.test.cjs` 7 例）；浏览器 harness 233 断言 / 0 失败。**真机端到端待扩展重载后执行（chrome://extensions 不允许自动化打开，需用户点 Reload）**。
+- 验证：`npm run check` 通过；单测 92/92；浏览器 harness 233 断言 / 0 失败。
+- **真机验证（2026-11-26，登录态 Chrome）进展与踩坑**：
+  - 脚本已进入图片空间并创建/识别文件夹；主图 10 张、详情图 28 张、SKU 图 5 张均成功上传到图片空间（文件前缀 `Z主图_`/`D详情图_`/`S规格图_`，分批 4 张）。
+  - 踩坑 1：`document.title` = 「商品详情」，已改为从「商品名称」列表项读真实标题。
+  - 踩坑 2：ark 图片空间只收 jpg/png，CDN 返回 webp；已改为复用下载功能的高清 PNG 转换（`toListingImageUrl` 只改 format，保留签名参数），并对主图/SKU 超 3MB 复用 `compressGoodsImageToLimit` 质量阶梯。
+  - 踩坑 3：isolated world 造的 File 赋给页面 input 后上传组件静默失败；ark CSP 又禁止内联 script；已改为 `chrome.scripting.executeScript({world:'MAIN'})`（新增 scripting 权限）。
+  - 踩坑 4：一次塞 10 个文件会静默失败；改为每批 4 张 + 「继续添加图片」。
+  - 踩坑 5：重名文件夹检测漏判（表格里文件夹名在第 3 个单元格，不是第 2 个）；已改为扫描整行单元格并检查弹窗错误文案后加时间戳重试。
+  - 踩坑 6：ark 页面在长时间上传后自行刷新，导致步骤机从头重跑；已按组记录 `state.uploaded`，刷新后从下一组续传。
+  - **仍未验证**：完整走到「保存草稿 / 提交商品」——真机页面在上传完 SKU 图后再次刷新，尚未跑通后续表单步骤；表单步骤目前只经单测/harness 与手工 DOM 侦察覆盖。
 
 ## 9. 非目标（本次不做）
 

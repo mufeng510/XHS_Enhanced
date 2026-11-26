@@ -4,7 +4,9 @@
 //     permissions). Binary payloads travel base64-encoded.
 //  2. Nothing else. No remote state, no analytics, no bookkeeping.
 import { FETCH_MESSAGE, COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } from '../lib/remote.js';
-import { LISTING_START_MESSAGE, LISTING_STATE_KEY, ARK_PICTURE_SPACE_URL } from '../lib/listing.js';
+import {
+  LISTING_INJECT_FILES_MESSAGE
+} from '../lib/listing.js';
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024; // 32 MiB cap for cover downloads/copies
 // Static allow-list: read-only image fetches from the XHS CDN family. Anything
@@ -230,17 +232,38 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     handleFetch(message, sender || {}).then(sendResponse, () => sendResponse({ ok: false, status: 0, error: 'network' }));
     return true; // async response
   }
-  if (message.type === LISTING_START_MESSAGE) {
-    // Reset the step machine, then open the picture-space tab for the listing
-    // content script to pick up. chrome.tabs.create works without the `tabs`
-    // permission; the ark origin is already in host_permissions.
+  if (message.type === LISTING_INJECT_FILES_MESSAGE) {
+    // Inline <script> is blocked by ark's CSP, so create the File objects in
+    // the page's MAIN world via scripting.executeScript. Files must be built
+    // in that world or the site's uploader silently ignores input.files.
     const api = typeof chrome !== 'undefined' ? chrome : null;
-    const reset = (api && api.storage && api.storage.session && api.storage.session.set)
-      ? api.storage.session.set({ [LISTING_STATE_KEY]: { step: 'folder', updatedAt: Date.now() } })
-      : Promise.resolve();
-    Promise.resolve(reset).then(() => (api && api.tabs && api.tabs.create)
-      ? api.tabs.create({ url: ARK_PICTURE_SPACE_URL })
-      : null).then(() => sendResponse({ ok: true }), () => sendResponse({ ok: false }));
+    const tabId = sender && sender.tab && sender.tab.id;
+    if (!api || !api.scripting || !api.scripting.executeScript || !tabId) {
+      sendResponse({ ok: false, error: 'scripting unavailable' });
+      return false;
+    }
+    api.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: items => {
+        const inputs = document.querySelectorAll('input[type=file]');
+        const input = inputs[inputs.length - 1];
+        if (!input) return false;
+        const dt = new DataTransfer();
+        for (const it of items) {
+          const bin = atob(it.b64);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i += 1) arr[i] = bin.charCodeAt(i);
+          dt.items.add(new File([arr], it.name, { type: it.type }));
+        }
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      },
+      args: [message.items || []]
+    }).then(results => {
+      sendResponse({ ok: Boolean(results && results[0] && results[0].result) });
+    }, () => sendResponse({ ok: false }));
     return true;
   }
   if (message.type === COLLECT_NOTE_VIA_TAB_MESSAGE) {
