@@ -12,7 +12,7 @@ import {
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
   FOLDER_NAME_MAX,
-  buildFolderName, nextStep, isListingPayload, listingStamp
+  buildFolderName, nextStep, isListingPayload
 } from '../lib/listing.js';
 
 const ROOT = getRootSafe();
@@ -25,8 +25,9 @@ const SKU_PREFIX = 'S规格图_';
 
 let payload = null;
 let state = null;
-// 本轮上传的时间戳；文件名带上它，避免反复测试时同名文件混在一起导致选错批次的图。
-let uploadStamp = '';
+// 测试期临时：每轮新建的文件夹名都带时间戳，避免历史同名文件夹里的旧图混进来。
+// 正式使用改回 false 即可恢复「同名才加时间戳」的规则。
+const TEST_UNIQUE_FOLDER = true;
 let panel = null;
 let stopped = false;
 let running = false;
@@ -445,7 +446,9 @@ async function stepFolder() {
   paddle();
   // payload.title 已经按「·」截断过，这里不能再截一次。
   const baseTitle = payload.title;
-  let folderName = buildFolderName(baseTitle, folderNames().includes(baseTitle), new Date());
+  let folderName = TEST_UNIQUE_FOLDER
+    ? buildFolderName(baseTitle, true, new Date())
+    : buildFolderName(baseTitle, folderNames().includes(baseTitle), new Date());
   let created = false;
   for (let attempt = 0; attempt < 2 && !created; attempt += 1) {
     await clickTextWhenReady('button', '新建文件夹');
@@ -513,7 +516,7 @@ async function uploadGroup(folderName, urls, prefix, label) {
     appendLog('详情图拼接 ' + stitched + ' 组');
   }
   files = files.map((file, index) => Object.assign({}, file, {
-    name: prefix + uploadStamp + '_' + pad2(index + 1) + '.' + file.ext
+    name: prefix + pad2(index + 1) + '.' + file.ext
   }));
   appendLog(label + ' 待上传 ' + files.length + ' 张，首张 ' + files[0].name + ' ' + files[0].bytes.length + 'B');
   await uploadFilesToSite(files, label);
@@ -525,9 +528,6 @@ async function uploadGroup(folderName, urls, prefix, label) {
 
 async function stepUpload() {
   const folderName = state.folderName || buildFolderName(payload.title, false, new Date());
-  // 同一轮（含页面刷新续传）用同一个时间戳，文件名不会与历史批次撞名。
-  uploadStamp = state.uploadStamp || listingStamp(new Date());
-  if (!state.uploadStamp) await saveState({ uploadStamp });
   // ark 页面长时间上传后可能自行刷新；按组记录进度，刷新后从下一组继续。
   // 注意每完成一组都要把最新快照写回，否则后面的组会把前面的标志覆盖掉。
   let uploaded = state.uploaded && typeof state.uploaded === 'object' ? Object.assign({}, state.uploaded) : {};

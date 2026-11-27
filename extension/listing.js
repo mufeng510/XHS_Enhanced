@@ -360,10 +360,6 @@
   function pad2(value) {
     return String(value).padStart(2, "0");
   }
-  function listingStamp(now) {
-    const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
-    return String(date.getFullYear()) + pad2(date.getMonth() + 1) + pad2(date.getDate()) + "_" + pad2(date.getHours()) + pad2(date.getMinutes());
-  }
   function buildFolderName(title, exists, now) {
     const base = sanitizeFileName(title || "", "商品", FOLDER_NAME_MAX);
     if (!exists) return Array.from(base).slice(0, FOLDER_NAME_MAX).join("");
@@ -386,7 +382,7 @@
   var SKU_PREFIX = "S规格图_";
   var payload = null;
   var state = null;
-  var uploadStamp = "";
+  var TEST_UNIQUE_FOLDER = true;
   var panel = null;
   var stopped = false;
   var running = false;
@@ -777,7 +773,7 @@
     setStatus("正在创建图片文件夹…");
     paddle();
     const baseTitle = payload.title;
-    let folderName = buildFolderName(baseTitle, folderNames().includes(baseTitle), /* @__PURE__ */ new Date());
+    let folderName = TEST_UNIQUE_FOLDER ? buildFolderName(baseTitle, true, /* @__PURE__ */ new Date()) : buildFolderName(baseTitle, folderNames().includes(baseTitle), /* @__PURE__ */ new Date());
     let created = false;
     for (let attempt = 0; attempt < 2 && !created; attempt += 1) {
       await clickTextWhenReady("button", "新建文件夹");
@@ -842,7 +838,7 @@
       appendLog("详情图拼接 " + stitched + " 组");
     }
     files = files.map((file, index) => Object.assign({}, file, {
-      name: prefix + uploadStamp + "_" + pad22(index + 1) + "." + file.ext
+      name: prefix + pad22(index + 1) + "." + file.ext
     }));
     appendLog(label + " 待上传 " + files.length + " 张，首张 " + files[0].name + " " + files[0].bytes.length + "B");
     await uploadFilesToSite(files, label);
@@ -853,8 +849,6 @@
   }
   async function stepUpload() {
     const folderName = state.folderName || buildFolderName(payload.title, false, /* @__PURE__ */ new Date());
-    uploadStamp = state.uploadStamp || listingStamp(/* @__PURE__ */ new Date());
-    if (!state.uploadStamp) await saveState({ uploadStamp });
     let uploaded = state.uploaded && typeof state.uploaded === "object" ? Object.assign({}, state.uploaded) : {};
     setStatus("正在把图片存入文件夹…");
     if (!uploaded.main) {
