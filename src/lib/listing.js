@@ -163,6 +163,12 @@ export function buildListingPayload(input) {
       detail: (src.images && Array.isArray(src.images.detail) ? src.images.detail : []).slice()
     },
     skus,
+    // 规格面板里的全部维度及值；第一维（颜色）已由规格图覆盖，其余维度
+    // 在千帆里是纯文字规格，需要另行勾选并填值。
+    specs: (Array.isArray(src.specs) ? src.specs : []).map(group => ({
+      name: normalizeSpace(group && group.name) || '',
+      values: (Array.isArray(group && group.values) ? group.values : []).map(normalizeSpace).filter(Boolean)
+    })).filter(group => group.name && group.values.length),
     capturedAt: Date.now()
   };
 }

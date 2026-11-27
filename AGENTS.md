@@ -59,10 +59,11 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 
 - 需求与真机侦察记录：`docs/design-auto-list.md`。goods 面板「一键上架到千帆」采集 payload → 后台打开 `ark.xiaohongshu.com/app-system/pictureSpace` → 新 content script `src/content/listing.js`（`extension/listing.js`，manifest 第二个 content_scripts 入口）按步骤机驱动。static-check 已改为断言 2 个入口；构建加 `charset:'utf8'`（否则中文选项文案被转义成 `\uXXXX`，marker 断言失败）。
 - ark 表单的稳定锚点：字段容器 `[data-create-field="…"]`；图片抽屉 `img.card-image[alt]`（按上传文件名前缀选图，绕开默认「按上传时间降序」乱序）；SKU 规格图匹配弹窗输入框 `input[placeholder^="请输入规格值"]`；价格表列由 `th` 文案定位（选中物流模板后才出现「库存」列）；运费模板选项 `.d-option` + 文案。文件夹名 input `maxlength=20`；商品标题上限 60。
-- 用户确认的规则：运费模板「全国严谨基础包邮」、开售时间「不设置，手工上架开售」、库存 9999；同名文件夹才追加 `-MMDDHHmm`；标题在 `·` 处截断丢品牌首段；全自动提交（无确认闸门），但保留中止按钮 + 异常即停。
+- 用户确认的规则：运费模板「全国严谨基础包邮」、开售时间「不设置，手工上架开售」、库存 9999；同名文件夹才追加 `-MMDDHHmm`；标题在 `·` 处截断丢品牌首段；**只自动保存到草稿、不提交**（剩余必填项人工处理），保留中止按钮 + 异常即停。
 - 售价来源：`/toc/variant` 完整响应优先（钩子已把整个 body 存在 `lastVariantBody`），页面展示的「到手价」兜底；`extractSkuPrices` 做深度容忍搜索。真机该接口响应样本尚未抓到（网络捕获占用标签页），需用 harness mock + 真机再确认字段。
 - 真机踩坑（已修）：标题不能取 `document.title`；CDN 是 webp 而 ark 只收 jpg/png（复用 `toListingImageUrl` + `compressGoodsImageToLimit`）；isolated world 的 File 无效且 ark CSP 禁内联 script（改 `chrome.scripting.executeScript({world:'MAIN'})`，需 scripting 权限）；一次多文件会静默失败（每批 4 张）；重名文件夹检测要看表格第 3 个单元格；ark 长时间上传会自行刷新（按组记 `state.uploaded` 续传）。一键上架改为**当前标签页跳转**，避免后台开新标签造成多标签状态竞争。
-- 多维规格规则（用户确认）：第一维（颜色分类）每规格一张 SKU 图，第二维（尺码）纯文字不出图；「价格及库存」由千帆按颜色×尺码自动生成全部组合行，脚本只需给每行填同一售价 + 库存 9999，不要按 skus.length 限制行数。SKU 名必须统一为第一维名称：`resolveSkuColorName` 把「已选」文案按面板真实选项收敛，去掉子规格值。
+- 多维规格规则（用户确认）：第一维（颜色分类）每规格一张 SKU 图，第二维（尺码）纯文字不出图；规格维度与值由 `collectSpecGroups()` 从商品页面板采集进 payload.specs（真机采到 `尺码(spv)`: 73..160），千帆第二步按名称（非下标）排除颜色维后勾选并填值；「价格及库存」按全部组合行填同一售价 + 库存 9999。SKU 名统一为第一维名称：`resolveSkuColorName`。
+- 流程边界（用户 2026-11-27 要求）：第一步填完标题后**不要点类目区域**，等页面自动识别「已选类目」后直接点「信息已确认，下一步」；**不再填商品属性/材质成分/面料**等必填项；第二步等默认详情图加载完再逐张删除并确认；**只保存到草稿，不点提交商品**；点「中止上架」后不再写进度、不再自动恢复（保留中止标记），要重跑需清理草稿箱/图片空间后重新点一键上架。
 - 真机补充踩坑（已修）：选图抽屉 `.d-drawer` 是 `position:fixed`，`offsetParent` 恒 null，必须用 `getClientRects()` 判断可见；发布页文件夹是虚拟树节点 `.d-virtual-tree-node-leaf`（非 li）；类目识别必须 `focus → input/change → blur`，且偶发漏首次事件（每 25s 重放最多 5 轮）；详情图新增入口要点内部「上传图片」span，用专用 `clickWithMouseEvents` 发完整鼠标序列（**不要**改全局 `clickElement`：图片卡片只认 `.click()`，改成完整事件会导致选图失效）；刷新发布页会让前端向导回第一步而 URL 不变（检测不到第二步字段就退回 create 重走）；步骤状态用 `storage.local`（session 刷新不可靠）。**重名文件坑**：反复测试留下多组 `S规格图_01/02/03`，按文件名排序取前 N 会取到多张 `_01`（同色图），`selectImagesByPrefix` 已按序号去重取最新一张。
 - 更多踩坑：规格图匹配抽屉弹出时选图抽屉仍可见，需按内容在所有可见容器中查找；价格区有吸顶表头 table（0 行）+ 数据 table，要取有行的那个。清理图片空间后重跑已确认三张规格图是橙/浅灰/深灰三张不同图。
 - 安全门：状态有 30 分钟 TTL，且只在 `/app-system/pictureSpace`、`/app-item/good/create` 两个路由自动续跑；失败/中止/完成都清状态，避免从草稿箱打开旧商品被误接管。

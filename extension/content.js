@@ -2104,6 +2104,12 @@
         detail: (src.images && Array.isArray(src.images.detail) ? src.images.detail : []).slice()
       },
       skus,
+      // 规格面板里的全部维度及值；第一维（颜色）已由规格图覆盖，其余维度
+      // 在千帆里是纯文字规格，需要另行勾选并填值。
+      specs: (Array.isArray(src.specs) ? src.specs : []).map((group) => ({
+        name: normalizeSpace(group && group.name) || "",
+        values: (Array.isArray(group && group.values) ? group.values : []).map(normalizeSpace).filter(Boolean)
+      })).filter((group) => group.name && group.values.length),
       capturedAt: Date.now()
     };
   }
@@ -2594,6 +2600,42 @@
     }
     return dedupeSkuEntries(out);
   }
+  function collectSpecGroups() {
+    const doc = ROOT.document;
+    if (!doc) return [];
+    const anchor = doc.querySelector("p.selected-text");
+    if (!anchor) return [];
+    closeSkuPanel(doc);
+    try {
+      anchor.click();
+    } catch (_) {
+    }
+    const zoom = doc.querySelector('img[data-action="zoom"]');
+    let root = zoom ? zoom.parentElement : null;
+    while (root && root !== doc.body && !/颜色分类/.test(String(root.textContent || ""))) {
+      root = root.parentElement;
+    }
+    if (!root || root === doc.body) {
+      closeSkuPanel(doc);
+      return [];
+    }
+    const groups = [];
+    const labels = Array.from(root.querySelectorAll("span")).filter((el) => {
+      if (el.children.length) return false;
+      const text = normalizeSpace(el.textContent || "");
+      return text && text.length <= 20 && /(分类|尺码|规格|尺寸|size)/i.test(text);
+    });
+    for (const label of labels) {
+      const name = normalizeSpace(label.textContent || "");
+      if (!name || SKU_STATIC_LABELS.has(name)) continue;
+      const box = label.parentElement && label.parentElement.nextElementSibling;
+      if (!box) continue;
+      const values = Array.from(box.querySelectorAll("span")).filter((el) => !el.children.length).map((el) => normalizeSpace(el.textContent || "")).filter((v) => v && v.length <= 20 && !SKU_STATIC_LABELS.has(v) && !/数量|加入购物车/.test(v));
+      if (values.length) groups.push({ name, values });
+    }
+    closeSkuPanel(doc);
+    return groups;
+  }
   function mapWithConcurrencyLocal(items, limit, worker) {
     const list = Array.isArray(items) ? items : [];
     const lanes = [];
@@ -2887,6 +2929,12 @@
       }
       const variantPrices = extractSkuPrices(lastVariantBody);
       const fallbackPrice = extractDisplayedPrice(ROOT.document ? ROOT.document.body.innerText : "");
+      let specGroups = [];
+      try {
+        specGroups = collectSpecGroups();
+      } catch (_) {
+        specGroups = [];
+      }
       const skus = skuEntries.map((entry, index) => ({
         name: entry.skuName || "规格" + (index + 1),
         url: toListingImageUrl(entry.url),
@@ -2898,6 +2946,7 @@
         pageUrl: ROOT.location ? String(ROOT.location.href || "") : "",
         images: { main: mainUrls, detail: detailUrls },
         skus,
+        specs: specGroups,
         fallbackPrice
       });
       if (!payload.images.main.length) {

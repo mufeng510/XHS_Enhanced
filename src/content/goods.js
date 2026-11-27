@@ -416,6 +416,45 @@ async function collectSkuFromDom(doc, anchor, selectedName) {
   return dedupeSkuEntries(out);
 }
 
+// 读取商品页规格面板里的全部规格维度（如 颜色分类 / 尺码(spv)）及各自的值，
+// 供千帆第二步补上除第一维（带规格图）之外的纯文字规格。
+function collectSpecGroups() {
+  const doc = ROOT.document;
+  if (!doc) return [];
+  const anchor = doc.querySelector('p.selected-text');
+  if (!anchor) return [];
+  closeSkuPanel(doc);
+  try { anchor.click(); } catch (_) { /* ignore */ }
+  const zoom = doc.querySelector('img[data-action="zoom"]');
+  let root = zoom ? zoom.parentElement : null;
+  while (root && root !== doc.body && !/颜色分类/.test(String(root.textContent || ''))) {
+    root = root.parentElement;
+  }
+  if (!root || root === doc.body) {
+    closeSkuPanel(doc);
+    return [];
+  }
+  const groups = [];
+  const labels = Array.from(root.querySelectorAll('span')).filter(el => {
+    if (el.children.length) return false;
+    const text = normalizeSpace(el.textContent || '');
+    return text && text.length <= 20 && /(分类|尺码|规格|尺寸|size)/i.test(text);
+  });
+  for (const label of labels) {
+    const name = normalizeSpace(label.textContent || '');
+    if (!name || SKU_STATIC_LABELS.has(name)) continue;
+    const box = label.parentElement && label.parentElement.nextElementSibling;
+    if (!box) continue;
+    const values = Array.from(box.querySelectorAll('span'))
+      .filter(el => !el.children.length)
+      .map(el => normalizeSpace(el.textContent || ''))
+      .filter(v => v && v.length <= 20 && !SKU_STATIC_LABELS.has(v) && !/数量|加入购物车/.test(v));
+    if (values.length) groups.push({ name, values });
+  }
+  closeSkuPanel(doc);
+  return groups;
+}
+
 function mapWithConcurrencyLocal(items, limit, worker) {
   const list = Array.isArray(items) ? items : [];
   const lanes = [];
@@ -720,6 +759,8 @@ async function onAutoList() {
     }
     const variantPrices = extractSkuPrices(lastVariantBody);
     const fallbackPrice = extractDisplayedPrice(ROOT.document ? ROOT.document.body.innerText : '');
+    let specGroups = [];
+    try { specGroups = collectSpecGroups(); } catch (_) { specGroups = []; }
     const skus = skuEntries.map((entry, index) => ({
       name: entry.skuName || '规格' + (index + 1),
       url: toListingImageUrl(entry.url),
@@ -731,6 +772,7 @@ async function onAutoList() {
       pageUrl: ROOT.location ? String(ROOT.location.href || '') : '',
       images: { main: mainUrls, detail: detailUrls },
       skus,
+      specs: specGroups,
       fallbackPrice
     });
     if (!payload.images.main.length) {

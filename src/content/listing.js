@@ -89,6 +89,9 @@ async function readState() {
 }
 
 async function saveState(patch) {
+  // 已点「中止上架」后不再写进度：否则正在跑的步骤会把状态重新写回去，
+  // 页面跳转后下一页看到新状态又自动续跑。
+  if (stopped) return;
   state = Object.assign({}, state || {}, patch, { updatedAt: Date.now() });
   await writeStore(stateStore(), LISTING_STATE_KEY, state);
 }
@@ -157,9 +160,9 @@ function ensurePanel() {
   abort.setAttribute('style', 'margin-top:8px;border:1px solid rgba(255,255,255,.4);border-radius:6px;background:transparent;color:#fff;padding:4px 10px;cursor:pointer');
   abort.addEventListener('click', async () => {
     stopped = true;
+    // 保留中止标记，不清除：后续步骤/新页面读到它就不会自动恢复。
     await writeStore(stateStore(), LISTING_ABORT_KEY, { stop: true, at: Date.now() });
-    await clearRunState();
-    setStatus('已中止，正在停止…');
+    setStatus('已中止，不再自动恢复；如需重跑请清理草稿箱/图片空间后重新点一键上架');
   });
   panel.appendChild(abort);
   d.body.appendChild(panel);
@@ -605,11 +608,10 @@ async function stepCreate() {
     setInputValue(titleInput, payload.title);
     await pace();
     try { titleInput.blur(); } catch (_) { /* ignore */ }
-    clickElement(all('[data-create-field="商品类目"]')[0] || doc().body);
+    // 类目是页面自动识别出来的，不要去点类目区域（会把焦点带到搜索框）。
     classified = await waitFor(() => textOf(doc().body).includes('已选类目'), 25000, 400);
   }
   if (!classified) throw new Error('商品类目未自动生成');
-  await fillRequiredFields();
   await pace();
   await clickTextWhenReady('button', '信息已确认，下一步', 60000);
   await saveState({ step: 'detail' });
@@ -620,12 +622,18 @@ async function stepCreate() {
 async function deleteAllDetailImages() {
   const field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 60000);
   if (!field) throw new Error('找不到详情页图片区域');
+  // 进入第二步后页面才异步填入默认详情图，操作太快会一张都删不到。
+  await waitFor(() => all('img', field).length > 0, 60000, 300);
+  await delay(4000);
   let guard = 0;
   while (guard++ < 60) {
     const remove = all('.trigger-opera__item', field).find(el => textOf(el) === '删除');
     if (!remove) break;
+    const before = all('img', field).length;
     clickElement(remove);
-    await delay(120);
+    await delay(500);
+    // 等这张真的被移除再删下一张，避免快速连点落在同一张上。
+    await waitFor(() => all('img', field).length < before, 5000, 150);
   }
 }
 
@@ -672,8 +680,55 @@ async function stepSpecs() {
   }
   await pace();
   if (!clickText('button', '确认', match)) throw new Error('无法确认规格图匹配');
+  await addExtraSpecGroups();
   await saveState({ step: 'pricing' });
   return 'pricing';
+}
+
+// 第一维（颜色分类）由规格图生成；其余维度（如 尺码(spv)）在千帆里是
+// 纯文字规格，需要从「添加规格类型」里勾选，再把对标商品的值填进去。
+async function addExtraSpecGroups() {
+  // 第一维（颜色分类）已经由规格图生成；只补其余维度。
+  // 不按数组下标切，因为颜色分类有时没被 DOM 采到。
+  const groups = (payload.specs || []).filter(g => !/颜色分类|颜色/.test(g.name));
+  if (!groups.length) return;
+  const field = all('[data-create-field="商品规格"]')[0];
+  if (!field) return;
+  for (const group of groups) {
+    const trigger = findByText('span', '添加规格类型', field, false)
+      || findByText('div', '添加规格类型', field, false);
+    if (!trigger) {
+      appendLog('找不到「添加规格类型」入口：' + group.name);
+      continue;
+    }
+    if (!await trustedClicks([trigger])) clickElement(trigger);
+    await pace();
+    const option = await waitFor(() => {
+      const opts = all('.d-option, .custom-option, [class*="option"]').filter(isVisible);
+      return opts.find(o => textOf(o).includes(group.name)) || null;
+    }, 15000, 200);
+    if (!option) {
+      appendLog('找不到规格类型：' + group.name);
+      continue;
+    }
+    if (!await trustedClicks([option])) clickElement(option);
+    await pace();
+    appendLog('已添加规格类型：' + group.name);
+    // 新生成的规格值输入框；逐值输入并回车，让千帆生成对应 SKU 行。
+    const inputs = all('input[placeholder^="请选择或输入自定义规格值"]', field);
+    const input = inputs[inputs.length - 1];
+    if (!input) {
+      appendLog('规格值输入框未出现：' + group.name);
+      continue;
+    }
+    for (const value of group.values) {
+      input.focus();
+      setInputValue(input, value);
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await delay(300);
+    }
+    await pace();
+  }
 }
 
 function columnIndex(headers, keyword) {
@@ -727,37 +782,9 @@ async function stepPricing() {
   return 'service';
 }
 
-// 必填字段按类别变化：统一找 .required-icon 所在字段，用安全默认值补齐。
-async function fillRequiredFields() {
-  const fields = all('[data-create-field]').filter(f => all('.required-icon', f).length > 0);
-  for (const field of fields) {
-    const name = field.getAttribute('data-create-field') || '';
-    if (/商品标题|商品规格|价格及库存|物流模板|发货模式|商品主图|详情页图片|售后|运费模板|物流类型/.test(name)) continue;
-    const select = all('.d-select', field)[0];
-    if (select) {
-      // 下拉框一律走选项选择；不能把标题塞进它内部搜索框（会把候选过滤光）。
-      await pickOption(select, /品牌/.test(name) ? '无品牌' : '');
-      await pace();
-      continue;
-    }
-    const radio = all('.d-radio', field).find(r => all('input[type="radio"]', r).some(i => i.checked));
-    if (!radio && all('.d-radio', field).length) {
-      clickElement(all('.d-radio', field)[0]);
-      await pace();
-      continue;
-    }
-    const input = all('input[type="text"]', field)[0];
-    if (input && !input.value) {
-      setInputValue(input, /IP/.test(name) ? '无' : payload.title.slice(0, 20));
-      await pace();
-    }
-  }
-}
-
 async function stepService() {
   setStatus('正在设置运费模板与开售时间…');
   await clickTextWhenReady('span', '服务信息', 60000);
-  await fillRequiredFields();
   const shipping = all('[data-create-field="运费模板"] .d-select')[0];
   if (shipping) {
     await pickOption(shipping, SHIPPING_TEMPLATE);
@@ -776,7 +803,6 @@ async function stepService() {
 async function stepSubmit() {
   setStatus('正在保存草稿…');
   // 保存前最后补一次，避免前面步骤的异步重渲染把必填项/价格行清空。
-  await fillRequiredFields();
   await fillPriceTable();
   await pace();
   await clickTextWhenReady('button', '保存草稿', 60000);
@@ -793,20 +819,9 @@ async function stepSubmit() {
   }, 20000, 300);
   if (!saved) throw new Error('保存草稿未得到确认');
   appendLog('草稿已保存');
-  setStatus('正在提交商品（全自动）…');
-  await pace();
-  await clickTextWhenReady('button', '提交商品', 60000);
-  const submitted = await waitFor(() => {
-    const b = textOf(doc().body);
-    if (/提交失败|保存失败|网络错误|售价不能/.test(b)) return null;
-    if (/提交成功|审核中|已提交/.test(b)) return true;
-    if (/\/app-item\/list/.test(String(ROOT.location && ROOT.location.href || ''))) return true;
-    return null;
-  }, 30000, 400);
-  if (!submitted) throw new Error('提交商品未得到确认');
+  // 按用户要求只到保存草稿为止；剩余必填项由人工在千帆补完后自行提交。
   await saveState({ step: 'done' });
-  setStatus('已提交商品，自动上架完成');
-  appendLog('已提交');
+  setStatus('草稿已保存，自动上架完成（未提交，请人工核对后提交）');
   await clearRunState();
   return 'done';
 }
