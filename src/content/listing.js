@@ -828,10 +828,11 @@ function columnIndex(headers, keyword) {
 async function fillPriceTable() {
   const priceField = await waitFor(() => all('[data-create-field="价格及库存"]')[0], 60000);
   if (!priceField) throw new Error('找不到价格及库存区域');
-  // 价格区有两个 table：吸顶表头（tbody 0 行）和真实数据行。
-  const table = await waitFor(() => all('table', priceField)
-    .find(t => all('tbody tr', t).length) || all('table', priceField)[0], 60000);
-  const headers = all('th', table).map(textOf);
+  // 价格区有两个 table：吸顶表头（有 th、tbody 0 行）和真实数据行（无 th）。
+  const tables = all('table', priceField);
+  const headerTable = tables.find(t => all('th', t).length) || tables[0];
+  const table = await waitFor(() => tables.find(t => all('tbody tr', t).length) || headerTable, 60000);
+  const headers = all('th', headerTable).map(textOf);
   const priceCol = columnIndex(headers, '售价');
   const stockCol = columnIndex(headers, '库存');
   const rows = all('tbody tr', table);
