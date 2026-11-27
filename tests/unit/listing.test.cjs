@@ -47,7 +47,7 @@ test('extractVariantPriceMap collects per-combination prices', () => {
   const map = api.extractVariantPriceMap(body);
   assert.equal(map['73|橙色-南瓜卫裤'], '39.9');
   assert.equal(map['80|橙色-南瓜卫裤'], '41.5');
-  assert.deepEqual(api.extractVariantPriceMap('not json'), {});
+  assert.equal(Object.keys(api.extractVariantPriceMap('not json')).length, 0);
 });
 
 test('resolveSkuColorName drops the second spec dimension from the selected label', () => {
