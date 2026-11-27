@@ -290,10 +290,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const next = () => {
         if (index >= points.length) return detach(true);
         const p = points[index++];
-        const base = { x: p.x, y: p.y, button: 'left', clickCount: 1 };
-        api.debugger.sendCommand(target, 'Input.dispatchMouseEvent', Object.assign({ type: 'mousePressed' }, base), () => {
+        const base = {
+          x: p.x, y: p.y, button: 'left', clickCount: 1,
+          pointerType: 'mouse', buttons: 1
+        };
+        api.debugger.sendCommand(target, 'Input.dispatchMouseEvent', Object.assign({ type: 'mousePressed', buttons: 1 }, base), () => {
           if (api.runtime && api.runtime.lastError) return detach(false);
-          api.debugger.sendCommand(target, 'Input.dispatchMouseEvent', Object.assign({ type: 'mouseReleased' }, base), () => {
+          api.debugger.sendCommand(target, 'Input.dispatchMouseEvent', Object.assign({ type: 'mouseReleased', buttons: 0 }, base), () => {
             if (api.runtime && api.runtime.lastError) return detach(false);
             setTimeout(next, 30);
           });

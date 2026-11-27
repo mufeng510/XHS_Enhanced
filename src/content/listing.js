@@ -201,6 +201,7 @@ async function trustedClicks(els) {
   const points = [];
   for (const el of list) {
     try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (_) { /* ignore */ }
+    await delay(120); // 等滚动落定再取坐标，否则点偏
     const rect = el.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       points.push({ x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) });

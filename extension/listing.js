@@ -478,6 +478,7 @@
         el.scrollIntoView({ block: "center", inline: "center" });
       } catch (_) {
       }
+      await delay(120);
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         points.push({ x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) });
