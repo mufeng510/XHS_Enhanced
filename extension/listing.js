@@ -881,7 +881,19 @@
     if (!dialog) throw new Error("图片选择抽屉未出现");
     const folder = await waitFor(() => findByText("li", folderName, dialog, false) || findByText(".d-virtual-tree-node-leaf", folderName, dialog, false), 6e4);
     if (!folder) throw new Error("图片抽屉里找不到文件夹：" + folderName);
+    const inFolder = () => {
+      const d = currentDialog() || dialog;
+      const selected = all(".d-virtual-tree-node-selected", d)[0];
+      return Boolean(selected && textOf(selected).includes(folderName));
+    };
     if (!await trustedClicks([folder])) clickElement(folder);
+    let entered = await waitFor(inFolder, 12e3, 200);
+    if (!entered) {
+      const title = folder.querySelector(".d-virtual-tree-node-title") || folder;
+      if (!await trustedClicks([title])) clickElement(title);
+      entered = await waitFor(inFolder, 12e3, 200);
+    }
+    if (!entered) throw new Error("未能进入图片文件夹：" + folderName);
     await pace();
     return dialog;
   }
