@@ -933,7 +933,7 @@
       if (!await trustedClicks([card])) clickElement(card);
       await delay(150);
     }
-    return chosen.length;
+    return chosenAlts.length;
   }
   async function confirmPicker(dialog) {
     const confirm = await waitFor(() => {
