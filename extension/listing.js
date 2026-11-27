@@ -978,7 +978,7 @@
         cards[0].dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
       }
       await delay(300);
-      const remove = all(".trigger-opera__item", field).find((el) => textOf(el) === "删除");
+      const remove = all(".trigger-opera__item").find((el) => textOf(el) === "删除" && isVisible(el));
       if (!remove) {
         appendLog("详情图删除控件未出现，停止删除");
         break;

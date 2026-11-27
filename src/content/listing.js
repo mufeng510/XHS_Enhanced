@@ -682,7 +682,10 @@ async function deleteAllDetailImages() {
       cards[0].dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
     }
     await delay(300);
-    const remove = all('.trigger-opera__item', field).find(el => textOf(el) === '删除');
+    // 删除控件是 hover 后在 body 下临时渲染的 d-popover，不在字段容器内部，
+    // 必须全局找可见的删除项。
+    const remove = all('.trigger-opera__item')
+      .find(el => textOf(el) === '删除' && isVisible(el));
     if (!remove) {
       appendLog('详情图删除控件未出现，停止删除');
       break;
