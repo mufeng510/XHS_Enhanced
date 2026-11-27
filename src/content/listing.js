@@ -201,7 +201,7 @@ function clickElement(el) {
 
 // 千帆部分控件只认可信鼠标事件：进入图片文件夹、搜索下拉的 .d-checkbox-main。
 // 交后台用 chrome.debugger 的 Input.dispatchMouseEvent 点，失败再退回普通 click。
-async function trustedClicks(els) {
+async function sendTrustedInput(els, hover) {
   const list = Array.isArray(els) ? els.filter(Boolean) : [els].filter(Boolean);
   if (!list.length) return false;
   const points = [];
@@ -210,7 +210,11 @@ async function trustedClicks(els) {
     await delay(120); // 等滚动落定再取坐标，否则点偏
     const rect = el.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
-      points.push({ x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) });
+      points.push({
+        x: Math.round(rect.left + rect.width / 2),
+        y: Math.round(rect.top + rect.height / 2),
+        hover: Boolean(hover)
+      });
     }
   }
   if (!points.length) return false;
@@ -218,12 +222,20 @@ async function trustedClicks(els) {
   if (!api || !api.runtime || typeof api.runtime.sendMessage !== 'function') return false;
   try {
     const res = await api.runtime.sendMessage({ type: LISTING_TRUSTED_CLICK_MESSAGE, points });
-    if (!res || !res.ok) appendLog('可信点击不可用：' + ((res && res.error) || '未知'));
+    if (!res || !res.ok) appendLog('可信输入不可用：' + ((res && res.error) || '未知'));
     return Boolean(res && res.ok);
   } catch (error) {
-    appendLog('可信点击不可用：' + (error && error.message ? error.message : '未知'));
+    appendLog('可信输入不可用：' + (error && error.message ? error.message : '未知'));
     return false;
   }
+}
+
+function trustedClicks(els) {
+  return sendTrustedInput(els, false);
+}
+
+function trustedHover(els) {
+  return sendTrustedInput(els, true);
 }
 
 // 仅用于详情图「上传图片」入口：该 span 需要完整鼠标序列，.click() 不生效。
@@ -677,10 +689,8 @@ async function deleteAllDetailImages() {
   while (guard++ < 60) {
     const cards = all('.upload-trigger', field).filter(card => card.querySelector('img'));
     if (!cards.length) break;
-    // 删除操作要 hover 到缩略图上才出现，先发 hover 事件再找控件。
-    for (const type of ['mouseenter', 'mouseover', 'mousemove']) {
-      cards[0].dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
-    }
+    // 删除控件是 hover 后才渲染的 popover；合成 hover 事件不生效，必须可信 mouseMoved。
+    await trustedHover(cards[0]);
     await delay(300);
     // 删除控件是 hover 后在 body 下临时渲染的 d-popover，不在字段容器内部，
     // 必须全局找可见的删除项。

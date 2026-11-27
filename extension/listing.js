@@ -540,7 +540,7 @@
       return false;
     }
   }
-  async function trustedClicks(els) {
+  async function sendTrustedInput(els, hover) {
     const list = Array.isArray(els) ? els.filter(Boolean) : [els].filter(Boolean);
     if (!list.length) return false;
     const points = [];
@@ -552,7 +552,11 @@
       await delay(120);
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
-        points.push({ x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) });
+        points.push({
+          x: Math.round(rect.left + rect.width / 2),
+          y: Math.round(rect.top + rect.height / 2),
+          hover: Boolean(hover)
+        });
       }
     }
     if (!points.length) return false;
@@ -560,12 +564,18 @@
     if (!api || !api.runtime || typeof api.runtime.sendMessage !== "function") return false;
     try {
       const res = await api.runtime.sendMessage({ type: LISTING_TRUSTED_CLICK_MESSAGE, points });
-      if (!res || !res.ok) appendLog("可信点击不可用：" + (res && res.error || "未知"));
+      if (!res || !res.ok) appendLog("可信输入不可用：" + (res && res.error || "未知"));
       return Boolean(res && res.ok);
     } catch (error) {
-      appendLog("可信点击不可用：" + (error && error.message ? error.message : "未知"));
+      appendLog("可信输入不可用：" + (error && error.message ? error.message : "未知"));
       return false;
     }
+  }
+  function trustedClicks(els) {
+    return sendTrustedInput(els, false);
+  }
+  function trustedHover(els) {
+    return sendTrustedInput(els, true);
   }
   function clickWithMouseEvents(el) {
     if (!el) return false;
@@ -974,9 +984,7 @@
     while (guard++ < 60) {
       const cards = all(".upload-trigger", field).filter((card) => card.querySelector("img"));
       if (!cards.length) break;
-      for (const type of ["mouseenter", "mouseover", "mousemove"]) {
-        cards[0].dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
-      }
+      await trustedHover(cards[0]);
       await delay(300);
       const remove = all(".trigger-opera__item").find((el) => textOf(el) === "删除" && isVisible(el));
       if (!remove) {

@@ -295,6 +295,18 @@
             pointerType: "mouse",
             buttons: 1
           };
+          if (p.hover) {
+            api.debugger.sendCommand(
+              target,
+              "Input.dispatchMouseEvent",
+              Object.assign({ type: "mouseMoved", buttons: 0 }, base),
+              () => {
+                if (api.runtime && api.runtime.lastError) return detach(false);
+                setTimeout(next, 60);
+              }
+            );
+            return;
+          }
           api.debugger.sendCommand(target, "Input.dispatchMouseEvent", Object.assign({ type: "mousePressed", buttons: 1 }, base), () => {
             if (api.runtime && api.runtime.lastError) return detach(false);
             api.debugger.sendCommand(target, "Input.dispatchMouseEvent", Object.assign({ type: "mouseReleased", buttons: 0 }, base), () => {

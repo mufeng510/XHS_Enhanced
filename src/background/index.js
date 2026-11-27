@@ -294,6 +294,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           x: p.x, y: p.y, button: 'left', clickCount: 1,
           pointerType: 'mouse', buttons: 1
         };
+        // hover 只需要 mouseMoved；千帆的删除按钮是 hover 后在 body 下渲染的 popover。
+        if (p.hover) {
+          api.debugger.sendCommand(target, 'Input.dispatchMouseEvent',
+            Object.assign({ type: 'mouseMoved', buttons: 0 }, base), () => {
+              if (api.runtime && api.runtime.lastError) return detach(false);
+              setTimeout(next, 60);
+            });
+          return;
+        }
         api.debugger.sendCommand(target, 'Input.dispatchMouseEvent', Object.assign({ type: 'mousePressed', buttons: 1 }, base), () => {
           if (api.runtime && api.runtime.lastError) return detach(false);
           api.debugger.sendCommand(target, 'Input.dispatchMouseEvent', Object.assign({ type: 'mouseReleased', buttons: 0 }, base), () => {
