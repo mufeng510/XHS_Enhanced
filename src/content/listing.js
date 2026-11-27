@@ -761,46 +761,47 @@ async function stepSpecs() {
 }
 
 // 第一维（颜色分类）由规格图生成；其余维度（如 尺码(spv)）在千帆里是
-// 纯文字规格，需要从「添加规格类型」里勾选，再把对标商品的值填进去。
+// 纯文字规格：真机是「添加规格类型」旁边的一组复选框，勾上后下面出现该组，
+// 再逐值填入「请选择或输入自定义规格值」。
 async function addExtraSpecGroups() {
-  // 第一维（颜色分类）已经由规格图生成；只补其余维度。
-  // 不按数组下标切，因为颜色分类有时没被 DOM 采到。
   const groups = (payload.specs || []).filter(g => !/颜色分类|颜色/.test(g.name));
   if (!groups.length) return;
-  const field = all('[data-create-field="商品规格"]')[0];
+  const fields = all('[data-create-field="商品规格"]');
+  const field = fields.find(f => textOf(f).includes('添加规格类型')) || fields[0];
   if (!field) return;
   for (const group of groups) {
-    const trigger = findByText('span', '添加规格类型', field, false)
-      || findByText('div', '添加规格类型', field, false);
-    if (!trigger) {
-      appendLog('找不到「添加规格类型」入口：' + group.name);
+    const label = all('*', field).find(el => !el.children.length && textOf(el) === group.name);
+    if (!label) {
+      appendLog('找不到规格类型复选框：' + group.name);
       continue;
     }
-    if (!await trustedClicks([trigger])) clickElement(trigger);
-    await pace();
-    const option = await waitFor(() => {
-      const opts = all('.d-option, .custom-option, [class*="option"]').filter(isVisible);
-      return opts.find(o => textOf(o).includes(group.name)) || null;
-    }, 15000, 200);
-    if (!option) {
-      appendLog('找不到规格类型：' + group.name);
-      continue;
+    const box = label.closest('.d-checkbox') || label.parentElement;
+    const checkbox = box && box.querySelector('input[type="checkbox"]');
+    if (!checkbox || !checkbox.checked) {
+      const target = box && (box.querySelector('.d-checkbox-main') || box.querySelector('.d-checkbox-simulator')) || label;
+      if (!await trustedClicks([target])) clickElement(label);
+      await pace();
     }
-    if (!await trustedClicks([option])) clickElement(option);
-    await pace();
-    appendLog('已添加规格类型：' + group.name);
-    // 新生成的规格值输入框；逐值输入并回车，让千帆生成对应 SKU 行。
-    const inputs = all('input[placeholder^="请选择或输入自定义规格值"]', field);
-    const input = inputs[inputs.length - 1];
-    if (!input) {
-      appendLog('规格值输入框未出现：' + group.name);
+    appendLog('已勾选规格类型：' + group.name);
+    // 找到该规格组的容器（包含「请选择或输入自定义规格值」输入框的最小祖先）。
+    const title = all('*', field).find(el => !el.children.length && textOf(el) === group.name);
+    let root = title ? title.parentElement : null;
+    while (root && root !== field
+      && !all('input[placeholder^="请选择或输入自定义规格值"]', root).length) {
+      root = root.parentElement;
+    }
+    if (!root || root === field) {
+      appendLog('规格值输入区未出现：' + group.name);
       continue;
     }
     for (const value of group.values) {
+      const inputs = all('input[placeholder^="请选择或输入自定义规格值"]', root);
+      const input = inputs[inputs.length - 1];
+      if (!input) break;
       input.focus();
       setInputValue(input, value);
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-      await delay(300);
+      await delay(350);
     }
     await pace();
   }
