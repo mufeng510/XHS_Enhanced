@@ -1110,10 +1110,29 @@
     };
     if (!rows.length) throw new Error("价格表没有 SKU 行");
     const commonPrice = payload.skus[0] && payload.skus[0].price || "";
+    const priceMap = payload.priceMap || {};
+    let lastColor = "";
+    const specsOf = (row) => {
+      const cells = all("td", row);
+      const fixedCells = cells.filter((c) => /d-table__cell--fixed-left/.test(String(c.className || "")));
+      const lines = fixedCells.map((c) => textOf(c).split("\n")[0].trim());
+      if (fixedCells.length >= 3) lastColor = lines[0];
+      const size = lines.find((t) => /^\d+$/.test(t)) || "";
+      return { color: lastColor, size };
+    };
     for (let pass = 0; pass < 2; pass += 1) {
       for (let i = 0; i < rows.length; i += 1) {
         const { cells, price, stock, market } = colFor(rows[i]);
-        const value = commonPrice || payload.skus[i] && payload.skus[i].price || "";
+        const { color, size } = specsOf(rows[i]);
+        const candidates = [color + "|" + size, size + "|" + color, color, size];
+        let value = "";
+        for (const key of candidates) {
+          if (key && priceMap[key]) {
+            value = priceMap[key];
+            break;
+          }
+        }
+        if (!value) value = commonPrice || payload.skus[i] && payload.skus[i].price || "";
         if (cells[price]) setInputValue(all("input", cells[price])[0], value);
         if (cells[stock]) setInputValue(all("input", cells[stock])[0], DEFAULT_INVENTORY);
         if (cells[market]) setInputValue(all("input", cells[market])[0], "");

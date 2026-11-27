@@ -124,6 +124,67 @@ export function extractSkuPrices(body) {
   return templates.map(item => findPriceDeep(item));
 }
 
+// 从 /toc/variant 响应里抽「每个最细规格组合」的价格。结构随页面版本变化，
+// 这里容忍地遍历所有对象：同时含价格字段和规格值字段的节点就是一条 SKU。
+// 返回的 key 用规格值拼接（排序后），调用方按组合行里的规格值查表。
+const PRICE_KEYS = ['price', 'salePrice', 'finalPrice', 'promoPrice', 'priceText', 'salePriceText', 'minPrice'];
+const SPEC_VALUE_KEYS = ['value', 'specValue', 'text', 'name', 'title'];
+
+function specValuesOf(node) {
+  const values = [];
+  for (const key of SPEC_VALUE_KEYS) {
+    const raw = node[key];
+    if (typeof raw === 'string' || typeof raw === 'number') {
+      const text = normalizeSpace(String(raw));
+      // 纯数字规格值（如 73）也要保留，只排除带货币符号的价格文案。
+      if (text && text.length <= 30 && !/[¥￥]/.test(text)) values.push(text);
+    }
+  }
+  for (const key of ['specs', 'attributes', 'variants', 'specList']) {
+    const list = node[key];
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item && typeof item === 'object') {
+        const v = item.value != null ? item.value : (item.text != null ? item.text : item.name);
+        if (v != null) {
+          const text = normalizeSpace(String(v));
+          if (text && text.length <= 30 && !/[¥￥]/.test(text)) values.push(text);
+        }
+      }
+    }
+  }
+  return Array.from(new Set(values));
+}
+
+export function extractVariantPriceMap(body) {
+  let data;
+  try { data = JSON.parse(String(body || '')); } catch (_) { return {}; }
+  const map = {};
+  const walk = node => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    let price = null;
+    for (const key of PRICE_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(node, key)) {
+        price = findPriceDeep(node[key], 0);
+        if (price) break;
+      }
+    }
+    const values = specValuesOf(node);
+    if (price && values.length >= 1) {
+      const key = values.slice().sort().join('|');
+      if (!map[key]) map[key] = price;
+      for (const value of values) if (!map[value]) map[value] = price;
+    }
+    for (const key of Object.keys(node)) walk(node[key]);
+  };
+  walk(data);
+  return map;
+}
+
 // 多维规格商品的「已选」文案会带上级规格名 + 当前选中的子规格值
 // （如「橙色-南瓜卫裤 73」）。千帆只需要第一维（颜色分类）的值作为
 // 规格图对应的规格名，这里用面板里真实的规格选项名把它收敛回去。
@@ -163,6 +224,9 @@ export function buildListingPayload(input) {
       detail: (src.images && Array.isArray(src.images.detail) ? src.images.detail : []).slice()
     },
     skus,
+    // 每个最细规格组合的售价（key 为规格值拼接，见 extractVariantPriceMap）。
+    priceMap: (src.priceMap && typeof src.priceMap === 'object') ? Object.assign({}, src.priceMap) : {},
+    variantBody: String(src.variantBody || ''),
     // 规格面板里的全部维度及值；第一维（颜色）已由规格图覆盖，其余维度
     // 在千帆里是纯文字规格，需要另行勾选并填值。
     specs: (Array.isArray(src.specs) ? src.specs : []).map(group => ({

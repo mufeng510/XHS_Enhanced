@@ -48,6 +48,7 @@ import {
   buildListingPayload,
   extractDisplayedPrice,
   extractSkuPrices,
+  extractVariantPriceMap,
   extractProductTitle,
   toListingImageUrl,
   resolveSkuColorName
@@ -738,6 +739,8 @@ async function onAutoList() {
       images: { main: mainUrls, detail: detailUrls },
       skus,
       specs: specGroups,
+      priceMap: extractVariantPriceMap(lastVariantBody),
+      variantBody: lastVariantBody,
       fallbackPrice
     });
     if (!payload.images.main.length) {

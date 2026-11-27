@@ -116,7 +116,7 @@ import {
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
   DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
   buildListingTitle, buildFolderName, listingStamp,
-  extractSkuPrices, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
+  extractSkuPrices, extractVariantPriceMap, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
   extractProductTitle, toListingImageUrl, resolveSkuColorName
 } from '../lib/listing.js';
 import { syncGoodsPanel, removeGoodsPanel, getGoodsImagesSnapshot } from './goods.js';
@@ -1852,7 +1852,7 @@ let preferenceChangeHandler = null;
     ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
     DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
     buildListingTitle, buildFolderName, listingStamp,
-    extractSkuPrices, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
+    extractSkuPrices, extractVariantPriceMap, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
     extractProductTitle, toListingImageUrl, resolveSkuColorName,
     READ_ATTRIBUTES, SELECTORS
   });
