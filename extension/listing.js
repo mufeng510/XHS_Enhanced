@@ -1096,34 +1096,34 @@
       await pace();
     }
   }
-  function columnIndex(headers, keyword) {
-    return headers.findIndex((h) => h.includes(keyword));
-  }
   async function fillPriceTable() {
     const priceField = await waitFor(() => all('[data-create-field="价格及库存"]')[0], 6e4);
     if (!priceField) throw new Error("找不到价格及库存区域");
     const tables = all("table", priceField);
     const headerTable = tables.find((t) => all("th", t).length) || tables[0];
     const table = await waitFor(() => tables.find((t) => all("tbody tr", t).length) || headerTable, 6e4);
-    const headers = all("th", headerTable).map(textOf);
-    const priceCol = columnIndex(headers, "售价");
-    const stockCol = columnIndex(headers, "库存");
     const rows = all("tbody tr", table);
+    const colFor = (row) => {
+      const cells = all("td", row);
+      const fixed = cells.filter((c) => /d-table__cell--fixed-left/.test(String(c.className || ""))).length;
+      return { cells, price: fixed, stock: fixed + 1, market: fixed + 2 };
+    };
     if (!rows.length) throw new Error("价格表没有 SKU 行");
     const commonPrice = payload.skus[0] && payload.skus[0].price || "";
     for (let pass = 0; pass < 2; pass += 1) {
       for (let i = 0; i < rows.length; i += 1) {
-        const cells = all("td", rows[i]);
-        const price = commonPrice || payload.skus[i] && payload.skus[i].price || "";
-        if (priceCol >= 0 && cells[priceCol]) setInputValue(all("input", cells[priceCol])[0], price);
-        if (stockCol >= 0 && cells[stockCol]) setInputValue(all("input", cells[stockCol])[0], DEFAULT_INVENTORY);
+        const { cells, price, stock, market } = colFor(rows[i]);
+        const value = commonPrice || payload.skus[i] && payload.skus[i].price || "";
+        if (cells[price]) setInputValue(all("input", cells[price])[0], value);
+        if (cells[stock]) setInputValue(all("input", cells[stock])[0], DEFAULT_INVENTORY);
+        if (cells[market]) setInputValue(all("input", cells[market])[0], "");
       }
       await delay(400);
       const filled = rows.every((row) => {
-        const cells = all("td", row);
-        const p = priceCol >= 0 && cells[priceCol] ? all("input", cells[priceCol])[0] : null;
-        const s = stockCol >= 0 && cells[stockCol] ? all("input", cells[stockCol])[0] : null;
-        return (!p || p.value) && (!s || s.value);
+        const { cells, price, stock } = colFor(row);
+        const p = cells[price] ? all("input", cells[price])[0] : null;
+        const s = cells[stock] ? all("input", cells[stock])[0] : null;
+        return Boolean(p && p.value && s && s.value);
       });
       if (filled) break;
     }
