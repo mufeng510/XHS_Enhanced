@@ -1056,11 +1056,18 @@
         appendLog("找不到规格类型复选框：" + group.name);
         continue;
       }
-      const box = label.closest(".d-checkbox") || label.parentElement;
-      const checkbox = box && box.querySelector('input[type="checkbox"]');
-      if (!checkbox || !checkbox.checked) {
-        const target = box && (box.querySelector(".d-checkbox-main") || box.querySelector(".d-checkbox-simulator")) || label;
-        if (!await trustedClicks([target])) clickElement(label);
+      const box = label.closest(".d-checkbox-main-label") || label.parentElement;
+      const checked = () => {
+        const sim = box && box.querySelector(".d-checkbox-simulator");
+        return Boolean(sim && !sim.classList.contains("unchecked"));
+      };
+      if (!checked()) {
+        if (!await trustedClicks([box || label])) clickElement(box || label);
+        await waitFor(checked, 1e4, 200);
+        if (!checked()) {
+          appendLog("规格类型勾选失败：" + group.name);
+          continue;
+        }
         await pace();
       }
       appendLog("已勾选规格类型：" + group.name);
