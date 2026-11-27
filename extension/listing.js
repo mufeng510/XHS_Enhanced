@@ -1062,8 +1062,12 @@
         return Boolean(sim && !sim.classList.contains("unchecked"));
       };
       if (!checked()) {
-        if (!await trustedClicks([box || label])) clickElement(box || label);
-        await waitFor(checked, 1e4, 200);
+        const candidates = [box, box && box.querySelector(".d-checkbox-simulator"), label].filter(Boolean);
+        for (const target of candidates) {
+          if (!await trustedClicks([target])) clickWithMouseEvents(target);
+          await delay(600);
+          if (checked()) break;
+        }
         if (!checked()) {
           appendLog("规格类型勾选失败：" + group.name);
           continue;

@@ -781,9 +781,14 @@ async function addExtraSpecGroups() {
       return Boolean(sim && !sim.classList.contains('unchecked'));
     };
     if (!checked()) {
-      // 真机这一组复选框的可点区域是 .d-checkbox-main-label，不是内部 span/input。
-      if (!await trustedClicks([box || label])) clickElement(box || label);
-      await waitFor(checked, 10000, 200);
+      // 真机这一组复选框的可点区域是 .d-checkbox-main-label；不同构建下
+      // 可信点击落点可能偏，依次尝试容器、模拟器、文本 span，每个都验证状态。
+      const candidates = [box, box && box.querySelector('.d-checkbox-simulator'), label].filter(Boolean);
+      for (const target of candidates) {
+        if (!await trustedClicks([target])) clickWithMouseEvents(target);
+        await delay(600);
+        if (checked()) break;
+      }
       if (!checked()) {
         appendLog('规格类型勾选失败：' + group.name);
         continue;
