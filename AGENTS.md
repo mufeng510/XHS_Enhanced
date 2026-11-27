@@ -68,7 +68,8 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - 安全门：状态有 30 分钟 TTL，且只在 `/app-system/pictureSpace`、`/app-item/good/create` 两个路由自动续跑；失败/中止/完成都清状态，避免从草稿箱打开旧商品被误接管。
 - 数字输入框（`d-input-number`）必须 focus→写值→blur 才会提交模型，否则保存后变回 0；`setInputValue` 已加。成功文案是「保存草稿成功/更新草稿成功」，不含「保存成功」。
 - **硬阻塞**：保存草稿仍不成立。选图抽屉「进入文件夹」也必须可信点击，内容脚本点虚拟树节点无效，导致规格图步骤偶发 0 张确认。必填的搜索型下拉（材质成分、面料等）只能用可信点击选 `.d-checkbox-main` 提交，内容脚本的 `.click()`/合成鼠标/合成键盘事件都无效；`fillRequiredFields` 无法可靠填它们。价格行也偶发被重渲染清空（已加保存前重填+校验）。需要换方案或人工补这几个字段。
-- 验证状态：check + 单测 93/93 + harness 233 断言通过；真机已跑到点「保存草稿」，未出现「保存成功」，提交未执行。
+- 可信点击方案：manifest 加 `debugger` 权限，后台 `chrome.debugger` + `Input.dispatchMouseEvent` 产生可信点击（`LISTING_TRUSTED_CLICK_MESSAGE`，批量坐标一次 attach），用于进入文件夹/选图/下拉选项，失败退回普通 click。**真机未验证成功**：Browse 控制的标签页是后台标签，CDP Input 可能不被派发；面板无「可信点击不可用」日志说明 attach 成功但选图仍 0 张，需要在用户自己的前台标签页实测。
+- 验证状态：check + 单测 93/93 + harness 233 断言通过；真机仍卡在选主图（0 张），保存/提交未验证。
 
 ## 批量下载笔记图片（M1/M2，2026-11-14 实测）
 
