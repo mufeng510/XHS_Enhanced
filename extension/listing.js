@@ -1166,13 +1166,18 @@
       return btn || null;
     }, 6e4);
     if (!saveBtn) throw new Error("找不到保存草稿按钮");
-    if (!await trustedClicks([saveBtn])) clickElement(saveBtn);
-    const saved = await waitFor(() => {
+    const savedNow = () => {
       const body = textOf(doc().body);
-      if (/草稿成功|保存成功|已保存草稿/.test(body)) return true;
-      if (/\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ""))) return true;
-      return null;
-    }, 3e4, 300);
+      return /草稿成功|保存成功|已保存草稿/.test(body) || /\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ""));
+    };
+    for (const method of ["trusted", "mouse", "click"]) {
+      if (savedNow()) break;
+      if (method === "trusted") await trustedClicks([saveBtn]);
+      else if (method === "mouse") clickWithMouseEvents(saveBtn);
+      else clickElement(saveBtn);
+      await waitFor(savedNow, 8e3, 300);
+    }
+    const saved = savedNow() || await waitFor(savedNow, 15e3, 300);
     if (!saved) throw new Error("保存草稿未得到确认");
     appendLog("草稿已保存");
     await saveState({ step: "done" });

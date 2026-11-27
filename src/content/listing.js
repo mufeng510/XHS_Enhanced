@@ -907,14 +907,20 @@ async function stepSubmit() {
     return btn || null;
   }, 60000);
   if (!saveBtn) throw new Error('找不到保存草稿按钮');
-  if (!await trustedClicks([saveBtn])) clickElement(saveBtn);
-  // 真机文案是「保存草稿成功」/「更新草稿成功」，并不包含「保存成功」。
-  const saved = await waitFor(() => {
+  const savedNow = () => {
     const body = textOf(doc().body);
-    if (/草稿成功|保存成功|已保存草稿/.test(body)) return true;
-    if (/\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ''))) return true;
-    return null;
-  }, 30000, 300);
+    return /草稿成功|保存成功|已保存草稿/.test(body)
+      || /\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ''));
+  };
+  // 依次尝试可信点击、完整鼠标事件、普通 click，每种都验证是否真的保存。
+  for (const method of ['trusted', 'mouse', 'click']) {
+    if (savedNow()) break;
+    if (method === 'trusted') await trustedClicks([saveBtn]);
+    else if (method === 'mouse') clickWithMouseEvents(saveBtn);
+    else clickElement(saveBtn);
+    await waitFor(savedNow, 8000, 300);
+  }
+  const saved = savedNow() || await waitFor(savedNow, 15000, 300);
   if (!saved) throw new Error('保存草稿未得到确认');
   appendLog('草稿已保存');
   // 按用户要求只到保存草稿为止；剩余必填项由人工在千帆补完后自行提交。
