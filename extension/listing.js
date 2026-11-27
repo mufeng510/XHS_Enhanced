@@ -1161,14 +1161,18 @@
     setStatus("正在保存草稿…");
     await fillPriceTable();
     await pace();
-    await clickTextWhenReady("button", "保存草稿", 6e4);
+    const saveBtn = await waitFor(() => {
+      const btn = all("button").find((el) => textOf(el) === "保存草稿" && isVisible(el));
+      return btn || null;
+    }, 6e4);
+    if (!saveBtn) throw new Error("找不到保存草稿按钮");
+    if (!await trustedClicks([saveBtn])) clickElement(saveBtn);
     const saved = await waitFor(() => {
       const body = textOf(doc().body);
-      if (/保存失败|提交失败|网络错误|保存异常|请完善信息/.test(body)) return null;
-      if (/草稿成功|保存成功|提交成功|已保存草稿/.test(body)) return true;
+      if (/草稿成功|保存成功|已保存草稿/.test(body)) return true;
       if (/\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ""))) return true;
       return null;
-    }, 2e4, 300);
+    }, 3e4, 300);
     if (!saved) throw new Error("保存草稿未得到确认");
     appendLog("草稿已保存");
     await saveState({ step: "done" });

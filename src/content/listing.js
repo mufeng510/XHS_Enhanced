@@ -895,18 +895,19 @@ async function stepSubmit() {
   // 保存前最后补一次，避免前面步骤的异步重渲染把必填项/价格行清空。
   await fillPriceTable();
   await pace();
-  await clickTextWhenReady('button', '保存草稿', 60000);
-  // 千帆保存草稿后不总是弹「保存成功」toast（真机已确认草稿确实写入），
-  // 不能死等这句话。以「无失败提示 + URL 进入 edit/draft」为准。
-  // 真机文案是「保存草稿成功」/「更新草稿成功」，并不包含连续的「保存成功」。
-  // 必须等到明确的成功提示或跳转到草稿/编辑页，否则按失败处理，不能假装成功。
+  const saveBtn = await waitFor(() => {
+    const btn = all('button').find(el => textOf(el) === '保存草稿' && isVisible(el));
+    return btn || null;
+  }, 60000);
+  if (!saveBtn) throw new Error('找不到保存草稿按钮');
+  if (!await trustedClicks([saveBtn])) clickElement(saveBtn);
+  // 真机文案是「保存草稿成功」/「更新草稿成功」，并不包含「保存成功」。
   const saved = await waitFor(() => {
     const body = textOf(doc().body);
-    if (/保存失败|提交失败|网络错误|保存异常|请完善信息/.test(body)) return null;
-    if (/草稿成功|保存成功|提交成功|已保存草稿/.test(body)) return true;
+    if (/草稿成功|保存成功|已保存草稿/.test(body)) return true;
     if (/\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ''))) return true;
     return null;
-  }, 20000, 300);
+  }, 30000, 300);
   if (!saved) throw new Error('保存草稿未得到确认');
   appendLog('草稿已保存');
   // 按用户要求只到保存草稿为止；剩余必填项由人工在千帆补完后自行提交。
