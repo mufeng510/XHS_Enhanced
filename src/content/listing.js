@@ -8,7 +8,8 @@ import { fetchBytes } from '../lib/remote.js';
 import { shouldCompressGoodsImage, GOODS_COMPRESS_MAX_BYTES } from '../lib/goods.js';
 import { extForImage, compressGoodsImageToLimit } from '../lib/goods-image.js';
 import {
-  LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY, LISTING_INJECT_FILES_MESSAGE,
+  LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY,
+  LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
   FOLDER_NAME_MAX,
   buildFolderName, nextStep, isListingPayload
@@ -192,6 +193,32 @@ function clickElement(el) {
   } catch (_) { return false; }
 }
 
+// 千帆部分控件只认可信鼠标事件：进入图片文件夹、搜索下拉的 .d-checkbox-main。
+// 交后台用 chrome.debugger 的 Input.dispatchMouseEvent 点，失败再退回普通 click。
+async function trustedClicks(els) {
+  const list = Array.isArray(els) ? els.filter(Boolean) : [els].filter(Boolean);
+  if (!list.length) return false;
+  const points = [];
+  for (const el of list) {
+    try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (_) { /* ignore */ }
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      points.push({ x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) });
+    }
+  }
+  if (!points.length) return false;
+  const api = chromeApi();
+  if (!api || !api.runtime || typeof api.runtime.sendMessage !== 'function') return false;
+  try {
+    const res = await api.runtime.sendMessage({ type: LISTING_TRUSTED_CLICK_MESSAGE, points });
+    if (!res || !res.ok) appendLog('可信点击不可用：' + ((res && res.error) || '未知'));
+    return Boolean(res && res.ok);
+  } catch (error) {
+    appendLog('可信点击不可用：' + (error && error.message ? error.message : '未知'));
+    return false;
+  }
+}
+
 // 仅用于详情图「上传图片」入口：该 span 需要完整鼠标序列，.click() 不生效。
 function clickWithMouseEvents(el) {
   if (!el) return false;
@@ -244,12 +271,14 @@ function currentDialog() {
 function pickOption(selectEl, label) {
   if (!selectEl) return Promise.resolve(false);
   return (async () => {
-    clickElement(selectEl);
+    if (!await trustedClicks([selectEl])) clickElement(selectEl);
     // 可搜索下拉里若残留了之前误填的文案，会把候选过滤成「暂无数据」。
     const filterInput = all('input[type="text"]', selectEl)[0];
     if (filterInput && filterInput.value) {
       setInputValue(filterInput, '');
       await delay(250);
+      // 清空时 focus/blur 会把下拉关掉，重新可信点击展开。
+      if (!await trustedClicks([selectEl])) clickElement(selectEl);
     }
     const option = await waitFor(() => {
       // 页面上可能同时存在多个已展开的下拉；不同下拉用 .d-option 或
@@ -264,7 +293,9 @@ function pickOption(selectEl, label) {
       return opts.find(o => !/请选择/.test(textOf(o))) || null;
     }, 30000);
     if (!option) return false;
-    clickElement(option);
+    // 自定义下拉真正可点的是内部的勾选框，不是 .custom-option 本身。
+    const target = option.querySelector('.d-checkbox-main') || option;
+    if (!await trustedClicks([target])) clickElement(option);
     return true;
   })();
 }
@@ -501,7 +532,8 @@ async function selectFolderInPicker(folderName) {
   const folder = await waitFor(() => findByText('li', folderName, dialog, false)
     || findByText('.d-virtual-tree-node-leaf', folderName, dialog, false), 60000);
   if (!folder) throw new Error('图片抽屉里找不到文件夹：' + folderName);
-  clickElement(folder);
+  // 虚拟树节点只认可信点击，普通 .click() 不会真正进入文件夹。
+  if (!await trustedClicks([folder])) clickElement(folder);
   await pace();
   return dialog;
 }
@@ -533,9 +565,11 @@ async function selectImagesByPrefix(prefix, count, dialog) {
     .sort((a, b) => a[0].localeCompare(b[0]))
     .slice(0, Math.max(0, count))
     .map(entry => entry[1]);
-  for (const img of chosen) {
-    clickElement(img);
-    await delay(60);
+  if (!await trustedClicks(chosen)) {
+    for (const card of chosen) {
+      clickElement(card);
+      await delay(60);
+    }
   }
   return chosen.length;
 }

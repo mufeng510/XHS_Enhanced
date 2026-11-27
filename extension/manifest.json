@@ -52,6 +52,7 @@
   "permissions": [
     "storage",
     "scripting",
+    "debugger",
     "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [

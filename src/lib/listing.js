@@ -10,6 +10,7 @@ export const LISTING_STATE_KEY = 'xhs-enhanced:listing-state';
 export const LISTING_ABORT_KEY = 'xhs-enhanced:listing-abort';
 export const LISTING_START_MESSAGE = 'xhs-enhanced:listing-start';
 export const LISTING_INJECT_FILES_MESSAGE = 'xhs-enhanced:listing-inject-files';
+export const LISTING_TRUSTED_CLICK_MESSAGE = 'xhs-enhanced:listing-trusted-click';
 
 export const ARK_PICTURE_SPACE_URL = 'https://ark.xiaohongshu.com/app-system/pictureSpace';
 export const ARK_CREATE_URL = 'https://ark.xiaohongshu.com/app-item/good/create';

@@ -40,7 +40,7 @@ assert.equal(manifest.options_ui && manifest.options_ui.open_in_tab, true);
 // The toolbar icon's left click must reach chrome.action.onClicked (opens the
 // options page), which only happens when the action has no popup.
 assert(!manifest.action || !manifest.action.default_popup, 'action.default_popup would swallow the icon click before onClicked fires');
-for (const permission of ['storage', 'scripting', 'declarativeNetRequestWithHostAccess']) {
+for (const permission of ['storage', 'scripting', 'debugger', 'declarativeNetRequestWithHostAccess']) {
   assert(manifest.permissions.includes(permission), `missing permission: ${permission}`);
 }
 assert(!manifest.permissions.includes('declarativeNetRequest'), 'use declarativeNetRequestWithHostAccess to avoid the broad install warning');

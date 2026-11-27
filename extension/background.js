@@ -20,6 +20,7 @@
 
   // src/lib/listing.js
   var LISTING_INJECT_FILES_MESSAGE = "xhs-enhanced:listing-inject-files";
+  var LISTING_TRUSTED_CLICK_MESSAGE = "xhs-enhanced:listing-trusted-click";
   var SKU_IMAGE_MAX_BYTES = 3 * 1024 * 1024;
   var SKU_IMAGE_RATIOS = Object.freeze([[1, 1], [3, 4]]);
   var LISTING_STEPS = Object.freeze([
@@ -259,6 +260,44 @@
       }).then((results) => {
         sendResponse({ ok: Boolean(results && results[0] && results[0].result) });
       }, () => sendResponse({ ok: false }));
+      return true;
+    }
+    if (message.type === LISTING_TRUSTED_CLICK_MESSAGE) {
+      const api = typeof chrome !== "undefined" ? chrome : null;
+      const tabId = sender && sender.tab && sender.tab.id;
+      const points = Array.isArray(message.points) ? message.points : [];
+      if (!api || !api.debugger || !api.debugger.attach || !tabId || !points.length) {
+        sendResponse({ ok: false, error: "debugger unavailable" });
+        return false;
+      }
+      const target = { tabId };
+      const detach = (ok) => {
+        try {
+          api.debugger.detach(target, () => sendResponse({ ok }));
+        } catch (_) {
+          sendResponse({ ok });
+        }
+      };
+      api.debugger.attach(target, "1.3", () => {
+        if (api.runtime && api.runtime.lastError) {
+          sendResponse({ ok: false, error: "attach failed" });
+          return;
+        }
+        let index = 0;
+        const next = () => {
+          if (index >= points.length) return detach(true);
+          const p = points[index++];
+          const base = { x: p.x, y: p.y, button: "left", clickCount: 1 };
+          api.debugger.sendCommand(target, "Input.dispatchMouseEvent", Object.assign({ type: "mousePressed" }, base), () => {
+            if (api.runtime && api.runtime.lastError) return detach(false);
+            api.debugger.sendCommand(target, "Input.dispatchMouseEvent", Object.assign({ type: "mouseReleased" }, base), () => {
+              if (api.runtime && api.runtime.lastError) return detach(false);
+              setTimeout(next, 30);
+            });
+          });
+        };
+        next();
+      });
       return true;
     }
     if (message.type === COLLECT_NOTE_VIA_TAB_MESSAGE) {

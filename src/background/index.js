@@ -5,7 +5,7 @@
 //  2. Nothing else. No remote state, no analytics, no bookkeeping.
 import { FETCH_MESSAGE, COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } from '../lib/remote.js';
 import {
-  LISTING_INJECT_FILES_MESSAGE
+  LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE
 } from '../lib/listing.js';
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024; // 32 MiB cap for cover downloads/copies
@@ -264,6 +264,43 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     }).then(results => {
       sendResponse({ ok: Boolean(results && results[0] && results[0].result) });
     }, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (message.type === LISTING_TRUSTED_CLICK_MESSAGE) {
+    // 千帆部分控件只认可信鼠标事件（进入图片文件夹、搜索型下拉的选项等），
+    // 内容脚本合成的 click 一律无效。用 debugger 的 Input 域补上。
+    const api = typeof chrome !== 'undefined' ? chrome : null;
+    const tabId = sender && sender.tab && sender.tab.id;
+    const points = Array.isArray(message.points) ? message.points : [];
+    if (!api || !api.debugger || !api.debugger.attach || !tabId || !points.length) {
+      sendResponse({ ok: false, error: 'debugger unavailable' });
+      return false;
+    }
+    const target = { tabId };
+    const detach = ok => {
+      try { api.debugger.detach(target, () => sendResponse({ ok })); }
+      catch (_) { sendResponse({ ok }); }
+    };
+    api.debugger.attach(target, '1.3', () => {
+      if (api.runtime && api.runtime.lastError) {
+        sendResponse({ ok: false, error: 'attach failed' });
+        return;
+      }
+      let index = 0;
+      const next = () => {
+        if (index >= points.length) return detach(true);
+        const p = points[index++];
+        const base = { x: p.x, y: p.y, button: 'left', clickCount: 1 };
+        api.debugger.sendCommand(target, 'Input.dispatchMouseEvent', Object.assign({ type: 'mousePressed' }, base), () => {
+          if (api.runtime && api.runtime.lastError) return detach(false);
+          api.debugger.sendCommand(target, 'Input.dispatchMouseEvent', Object.assign({ type: 'mouseReleased' }, base), () => {
+            if (api.runtime && api.runtime.lastError) return detach(false);
+            setTimeout(next, 30);
+          });
+        });
+      };
+      next();
+    });
     return true;
   }
   if (message.type === COLLECT_NOTE_VIA_TAB_MESSAGE) {

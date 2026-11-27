@@ -266,6 +266,7 @@
   var LISTING_STATE_KEY = "xhs-enhanced:listing-state";
   var LISTING_ABORT_KEY = "xhs-enhanced:listing-abort";
   var LISTING_INJECT_FILES_MESSAGE = "xhs-enhanced:listing-inject-files";
+  var LISTING_TRUSTED_CLICK_MESSAGE = "xhs-enhanced:listing-trusted-click";
   var ARK_PICTURE_SPACE_URL = "https://ark.xiaohongshu.com/app-system/pictureSpace";
   var ARK_CREATE_URL = "https://ark.xiaohongshu.com/app-item/good/create";
   var SHIPPING_TEMPLATE = "全国严谨基础包邮";
@@ -468,6 +469,32 @@
       return false;
     }
   }
+  async function trustedClicks(els) {
+    const list = Array.isArray(els) ? els.filter(Boolean) : [els].filter(Boolean);
+    if (!list.length) return false;
+    const points = [];
+    for (const el of list) {
+      try {
+        el.scrollIntoView({ block: "center", inline: "center" });
+      } catch (_) {
+      }
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        points.push({ x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) });
+      }
+    }
+    if (!points.length) return false;
+    const api = chromeApi();
+    if (!api || !api.runtime || typeof api.runtime.sendMessage !== "function") return false;
+    try {
+      const res = await api.runtime.sendMessage({ type: LISTING_TRUSTED_CLICK_MESSAGE, points });
+      if (!res || !res.ok) appendLog("可信点击不可用：" + (res && res.error || "未知"));
+      return Boolean(res && res.ok);
+    } catch (error) {
+      appendLog("可信点击不可用：" + (error && error.message ? error.message : "未知"));
+      return false;
+    }
+  }
   function clickWithMouseEvents(el) {
     if (!el) return false;
     try {
@@ -518,11 +545,12 @@
   function pickOption(selectEl, label) {
     if (!selectEl) return Promise.resolve(false);
     return (async () => {
-      clickElement(selectEl);
+      if (!await trustedClicks([selectEl])) clickElement(selectEl);
       const filterInput = all('input[type="text"]', selectEl)[0];
       if (filterInput && filterInput.value) {
         setInputValue(filterInput, "");
         await delay(250);
+        if (!await trustedClicks([selectEl])) clickElement(selectEl);
       }
       const option = await waitFor(() => {
         const opts = all(".d-option, .custom-option").filter((o) => isVisible(o) && textOf(o));
@@ -535,7 +563,8 @@
         return opts.find((o) => !/请选择/.test(textOf(o))) || null;
       }, 3e4);
       if (!option) return false;
-      clickElement(option);
+      const target = option.querySelector(".d-checkbox-main") || option;
+      if (!await trustedClicks([target])) clickElement(option);
       return true;
     })();
   }
@@ -750,7 +779,7 @@
     if (!dialog) throw new Error("图片选择抽屉未出现");
     const folder = await waitFor(() => findByText("li", folderName, dialog, false) || findByText(".d-virtual-tree-node-leaf", folderName, dialog, false), 6e4);
     if (!folder) throw new Error("图片抽屉里找不到文件夹：" + folderName);
-    clickElement(folder);
+    if (!await trustedClicks([folder])) clickElement(folder);
     await pace();
     return dialog;
   }
@@ -771,9 +800,11 @@
       if (ordinal && !byOrdinal.has(ordinal)) byOrdinal.set(ordinal, card);
     }
     const chosen = Array.from(byOrdinal.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(0, Math.max(0, count)).map((entry) => entry[1]);
-    for (const img of chosen) {
-      clickElement(img);
-      await delay(60);
+    if (!await trustedClicks(chosen)) {
+      for (const card of chosen) {
+        clickElement(card);
+        await delay(60);
+      }
     }
     return chosen.length;
   }
