@@ -984,8 +984,8 @@ async function run() {
   } catch (error) {
     setStatus('自动上架已停止：' + (error && error.message ? error.message : '未知错误'));
     appendLog('失败：' + (error && error.message ? error.message : '未知错误'));
-    // 失败是终态：清掉本次运行的状态，避免之后打开草稿箱又被接管。
-    await clearRunState();
+    // 失败时保留状态：ark 上传中刷新很常见，刷新后应从下一组续传。
+    // 草稿箱误接管由 30 分钟 TTL + 路由白名单 + 中止标记共同防控。
   } finally {
     running = false;
   }

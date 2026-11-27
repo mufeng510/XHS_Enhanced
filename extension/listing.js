@@ -1238,7 +1238,6 @@
     } catch (error) {
       setStatus("自动上架已停止：" + (error && error.message ? error.message : "未知错误"));
       appendLog("失败：" + (error && error.message ? error.message : "未知错误"));
-      await clearRunState();
     } finally {
       running = false;
     }
