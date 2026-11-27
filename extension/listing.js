@@ -104,6 +104,27 @@
     const h = Math.max(1, Math.floor((Number(height) || 1) * (Number.isFinite(f) ? f : 1)));
     return { width: w, height: h };
   }
+  var GOODS_DETAIL_SLICE_HEIGHT = 1500;
+  function planDetailImageGroups(entries) {
+    const list = Array.isArray(entries) ? entries : [];
+    const groups = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const item = list[i];
+      const next = list[i + 1];
+      const w = Math.round(Number(item && item.width) || 0);
+      const h = Math.round(Number(item && item.height) || 0);
+      const nw = Math.round(Number(next && next.width) || 0);
+      const nh = Math.round(Number(next && next.height) || 0);
+      const isSplit = item && item.section === "detail" && next && next.section === "detail" && w > 0 && nw === w && h === GOODS_DETAIL_SLICE_HEIGHT && nh > 0 && nh < GOODS_DETAIL_SLICE_HEIGHT;
+      if (isSplit) {
+        groups.push([i, i + 1]);
+        i += 1;
+      } else {
+        groups.push([i]);
+      }
+    }
+    return groups;
+  }
   var GOODS_FORMAT_MODES = Object.freeze([
     { value: "png", label: "高清 PNG" },
     { value: "original", label: "原始格式" },
@@ -141,6 +162,45 @@
   }
 
   // src/lib/goods-image.js
+  async function stitchDetailImages(entries, root = null) {
+    const sources = [];
+    try {
+      for (const entry of entries) {
+        const source = await createImageBitmapSafe(entry && entry.bytes, root);
+        if (!source) return null;
+        sources.push(source);
+      }
+      const sizes = sources.map(sourceDimensions);
+      const width = sizes[0].width;
+      const height = sizes.reduce((sum, size) => sum + size.height, 0);
+      if (!width || !height) return null;
+      let canvas;
+      try {
+        if (typeof OffscreenCanvas === "function") canvas = new OffscreenCanvas(width, height);
+        else if (root && root.document) {
+          canvas = root.document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+        } else return null;
+      } catch (_) {
+        return null;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      let y = 0;
+      for (const source of sources) {
+        ctx.drawImage(source, 0, y);
+        y += sourceDimensions(source).height;
+      }
+      const blob = await canvasToBlob(canvas, "image/png", void 0);
+      if (!blob) return null;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (!bytes.length) return null;
+      return { bytes, ext: "png", width, height };
+    } catch (_) {
+      return null;
+    }
+  }
   function extForImage(bytes, contentType, url, defaultFormat = "png", root = null) {
     const sniffed = bytes ? sniffImageMimeFromBytes(bytes) : "";
     if (sniffed) return extensionForMime(sniffed);
@@ -185,6 +245,16 @@
     const width = Number(source && (source.width || source.naturalWidth)) || 0;
     const height = Number(source && (source.height || source.naturalHeight)) || 0;
     return { width, height };
+  }
+  async function imageSize(bytes, root = null) {
+    const source = await createImageBitmapSafe(bytes, root);
+    if (!source) return {};
+    const size = sourceDimensions(source);
+    try {
+      if (source.close) source.close();
+    } catch (_) {
+    }
+    return size;
   }
   function canvasToBlob(canvas, type, quality) {
     return new Promise((resolve) => {
@@ -633,12 +703,19 @@
       return false;
     }
   }
-  async function fetchFile(url, name, section) {
+  async function fetchFile(url, section) {
     const res = await fetchBytes(url, { timeout: 3e4 });
     if (!res || !res.ok || !res.bytes || !res.bytes.length) return null;
     const normalized = await normalizeForUpload(res.bytes, res.contentType, url, section);
     if (!normalized) return null;
-    return { bytes: normalized.bytes, name: name + "." + normalized.ext, type: normalized.type };
+    const size = await imageSize(normalized.bytes, ROOT);
+    return {
+      bytes: normalized.bytes,
+      ext: normalized.ext,
+      type: normalized.type,
+      width: size.width || 0,
+      height: size.height || 0
+    };
   }
   var UPLOAD_BATCH_SIZE = 4;
   async function uploadFilesToSite(files, label) {
@@ -728,17 +805,39 @@
     clickElement(folder);
     await pace();
     await clickTextWhenReady("button", "上传本地图片");
-    const files = [];
+    const section = prefix === SKU_PREFIX ? "sku" : prefix === DETAIL_PREFIX ? "detail" : "main";
+    const fetched = [];
     for (let i = 0; i < urls.length; i += 1) {
-      const section = prefix === SKU_PREFIX ? "sku" : prefix === DETAIL_PREFIX ? "detail" : "main";
-      const file = await fetchFile(urls[i], prefix + pad22(i + 1), section);
-      if (file) files.push(file);
+      const file = await fetchFile(urls[i], section);
+      if (file) fetched.push(file);
       if ((i + 1) % 5 === 0) await pace();
     }
-    if (!files.length) {
+    if (!fetched.length) {
       closeUploadDialog();
       throw new Error(label + " 图片全部下载失败");
     }
+    let files = fetched;
+    if (section === "detail") {
+      files = [];
+      let stitched = 0;
+      for (const group of planDetailImageGroups(fetched)) {
+        if (group.length === 1) {
+          files.push(fetched[group[0]]);
+          continue;
+        }
+        const merged = await stitchDetailImages(group.map((index) => fetched[index]), ROOT);
+        if (merged) {
+          files.push({ bytes: merged.bytes, ext: "png", type: "image/png", width: merged.width, height: merged.height });
+          stitched += 1;
+        } else {
+          for (const index of group) files.push(fetched[index]);
+        }
+      }
+      appendLog("详情图拼接 " + stitched + " 组");
+    }
+    files = files.map((file, index) => Object.assign({}, file, {
+      name: prefix + pad22(index + 1) + "." + file.ext
+    }));
     appendLog(label + " 待上传 " + files.length + " 张，首张 " + files[0].name + " " + files[0].bytes.length + "B");
     await uploadFilesToSite(files, label);
     await pace();

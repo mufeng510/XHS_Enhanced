@@ -5,8 +5,8 @@
 
 import { getChrome } from '../lib/env.js';
 import { fetchBytes } from '../lib/remote.js';
-import { shouldCompressGoodsImage, GOODS_COMPRESS_MAX_BYTES } from '../lib/goods.js';
-import { extForImage, compressGoodsImageToLimit } from '../lib/goods-image.js';
+import { shouldCompressGoodsImage, GOODS_COMPRESS_MAX_BYTES, planDetailImageGroups } from '../lib/goods.js';
+import { extForImage, compressGoodsImageToLimit, stitchDetailImages, imageSize } from '../lib/goods-image.js';
 import {
   LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY,
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
@@ -368,12 +368,16 @@ async function setFilesInPageWorld(items) {
   } catch (_) { return false; }
 }
 
-async function fetchFile(url, name, section) {
+async function fetchFile(url, section) {
   const res = await fetchBytes(url, { timeout: 30000 });
   if (!res || !res.ok || !res.bytes || !res.bytes.length) return null;
   const normalized = await normalizeForUpload(res.bytes, res.contentType, url, section);
   if (!normalized) return null;
-  return { bytes: normalized.bytes, name: name + '.' + normalized.ext, type: normalized.type };
+  const size = await imageSize(normalized.bytes, ROOT);
+  return {
+    bytes: normalized.bytes, ext: normalized.ext, type: normalized.type,
+    width: size.width || 0, height: size.height || 0
+  };
 }
 
 // 一次塞太多文件该上传组件会静默失败；分批 4 张，每批确认成功后再「继续添加图片」。
@@ -475,17 +479,40 @@ async function uploadGroup(folderName, urls, prefix, label) {
   clickElement(folder);
   await pace();
   await clickTextWhenReady('button', '上传本地图片');
-  const files = [];
+  const section = prefix === SKU_PREFIX ? 'sku' : prefix === DETAIL_PREFIX ? 'detail' : 'main';
+  const fetched = [];
   for (let i = 0; i < urls.length; i += 1) {
-    const section = prefix === SKU_PREFIX ? 'sku' : prefix === DETAIL_PREFIX ? 'detail' : 'main';
-    const file = await fetchFile(urls[i], prefix + pad2(i + 1), section);
-    if (file) files.push(file);
+    const file = await fetchFile(urls[i], section);
+    if (file) fetched.push(file);
     if ((i + 1) % 5 === 0) await pace();
   }
-  if (!files.length) {
+  if (!fetched.length) {
     closeUploadDialog();
     throw new Error(label + ' 图片全部下载失败');
   }
+  // 详情图与下载流程一致：W×1500 + W×短图 先拼成一张无损 PNG。
+  let files = fetched;
+  if (section === 'detail') {
+    files = [];
+    let stitched = 0;
+    for (const group of planDetailImageGroups(fetched)) {
+      if (group.length === 1) {
+        files.push(fetched[group[0]]);
+        continue;
+      }
+      const merged = await stitchDetailImages(group.map(index => fetched[index]), ROOT);
+      if (merged) {
+        files.push({ bytes: merged.bytes, ext: 'png', type: 'image/png', width: merged.width, height: merged.height });
+        stitched += 1;
+      } else {
+        for (const index of group) files.push(fetched[index]);
+      }
+    }
+    appendLog('详情图拼接 ' + stitched + ' 组');
+  }
+  files = files.map((file, index) => Object.assign({}, file, {
+    name: prefix + pad2(index + 1) + '.' + file.ext
+  }));
   appendLog(label + ' 待上传 ' + files.length + ' 张，首张 ' + files[0].name + ' ' + files[0].bytes.length + 'B');
   await uploadFilesToSite(files, label);
   await pace();

@@ -2124,6 +2124,45 @@
   }
 
   // src/lib/goods-image.js
+  async function stitchDetailImages(entries, root = null) {
+    const sources = [];
+    try {
+      for (const entry of entries) {
+        const source = await createImageBitmapSafe(entry && entry.bytes, root);
+        if (!source) return null;
+        sources.push(source);
+      }
+      const sizes = sources.map(sourceDimensions);
+      const width = sizes[0].width;
+      const height = sizes.reduce((sum, size) => sum + size.height, 0);
+      if (!width || !height) return null;
+      let canvas;
+      try {
+        if (typeof OffscreenCanvas === "function") canvas = new OffscreenCanvas(width, height);
+        else if (root && root.document) {
+          canvas = root.document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+        } else return null;
+      } catch (_) {
+        return null;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      let y = 0;
+      for (const source of sources) {
+        ctx.drawImage(source, 0, y);
+        y += sourceDimensions(source).height;
+      }
+      const blob = await canvasToBlob2(canvas, "image/png", void 0);
+      if (!blob) return null;
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (!bytes.length) return null;
+      return { bytes, ext: "png", width, height };
+    } catch (_) {
+      return null;
+    }
+  }
   function extForImage(bytes, contentType, url, defaultFormat = "png", root = null) {
     const sniffed = bytes ? sniffImageMimeFromBytes(bytes) : "";
     if (sniffed) return extensionForMime(sniffed);
@@ -2811,51 +2850,17 @@
     });
   }
   async function stitchDetailGroup(entries) {
-    const sources = [];
-    try {
-      for (const entry of entries) {
-        const source = await createImageBitmapSafe(entry && entry.bytes, ROOT);
-        if (!source) return null;
-        sources.push(source);
-      }
-      const sizes = sources.map(sourceDimensions);
-      const width = sizes[0].width;
-      const height = sizes.reduce((sum, size) => sum + size.height, 0);
-      if (!width || !height) return null;
-      let canvas;
-      try {
-        if (typeof OffscreenCanvas === "function") canvas = new OffscreenCanvas(width, height);
-        else if (ROOT.document) {
-          canvas = ROOT.document.createElement("canvas");
-          canvas.width = width;
-          canvas.height = height;
-        } else return null;
-      } catch (_) {
-        return null;
-      }
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return null;
-      let y = 0;
-      for (const source of sources) {
-        ctx.drawImage(source, 0, y);
-        y += sourceDimensions(source).height;
-      }
-      const blob = await canvasToBlob2(canvas, "image/png", void 0);
-      if (!blob) return null;
-      const buffer = await blob.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      if (!bytes.length) return null;
-      return { name: "", bytes, ext: "png", section: "detail", width, height, stitched: true };
-    } catch (_) {
-      return null;
-    } finally {
-      for (const source of sources) {
-        try {
-          if (source.close) source.close();
-        } catch (_) {
-        }
-      }
-    }
+    const merged = await stitchDetailImages(entries, ROOT);
+    if (!merged) return null;
+    return {
+      name: "",
+      bytes: merged.bytes,
+      ext: "png",
+      section: "detail",
+      width: merged.width,
+      height: merged.height,
+      stitched: true
+    };
   }
   async function packEntry(url, res, section, skuName) {
     const bytes = res && res.ok && res.bytes && res.bytes.length ? res.bytes : null;

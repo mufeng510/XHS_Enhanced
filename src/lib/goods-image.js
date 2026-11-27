@@ -10,6 +10,46 @@ import {
 } from './goods.js';
 import { sniffImageMimeFromBytes } from './pure.js';
 
+// 详情图上下切片（W×1500 + W×短图）还原为一张无损 PNG。
+// 下载与上架共用，避免上架时拿到未拼接的半截图。
+export async function stitchDetailImages(entries, root = null) {
+  const sources = [];
+  try {
+    for (const entry of entries) {
+      const source = await createImageBitmapSafe(entry && entry.bytes, root);
+      if (!source) return null;
+      sources.push(source);
+    }
+    const sizes = sources.map(sourceDimensions);
+    const width = sizes[0].width;
+    const height = sizes.reduce((sum, size) => sum + size.height, 0);
+    if (!width || !height) return null;
+    let canvas;
+    try {
+      if (typeof OffscreenCanvas === 'function') canvas = new OffscreenCanvas(width, height);
+      else if (root && root.document) {
+        canvas = root.document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+      } else return null;
+    } catch (_) { return null; }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    let y = 0;
+    for (const source of sources) {
+      ctx.drawImage(source, 0, y);
+      y += sourceDimensions(source).height;
+    }
+    const blob = await canvasToBlob(canvas, 'image/png', undefined);
+    if (!blob) return null;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    if (!bytes.length) return null;
+    return { bytes, ext: 'png', width, height };
+  } catch (_) {
+    return null;
+  }
+}
+
 export function extForImage(bytes, contentType, url, defaultFormat = 'png', root = null) {
   const sniffed = bytes ? sniffImageMimeFromBytes(bytes) : '';
   if (sniffed) return extensionForMime(sniffed);

@@ -40,7 +40,7 @@ import { buildZip, splitZipEntries, MAX_ZIP_BYTES } from '../lib/zip.js';
 import { triggerCoverDownload } from '../lib/cover.js';
 import {
   extForImage, createImageBitmapSafe, sourceDimensions,
-  imageSize, canvasToBlob, compressGoodsImageToLimit
+  imageSize, canvasToBlob, compressGoodsImageToLimit, stitchDetailImages
 } from '../lib/goods-image.js';
 import {
   LISTING_PAYLOAD_KEY,
@@ -629,50 +629,15 @@ function startPacking(images, doc) {
   });
 }
 
-// 把一组上下切片（W×1500 + W×<1500）还原成一张长图：按原始尺寸从上到下绘制。
-// 任一步失败则返回 null，调用方保留原始切片，不影响其余图片。
+// 把一组上下切片（W×1500 + W×<1500）还原成一张长图。
+// 与上架流程共用 src/lib/goods-image.js 的实现。
 async function stitchDetailGroup(entries) {
-  const sources = [];
-  try {
-    for (const entry of entries) {
-      const source = await createImageBitmapSafe(entry && entry.bytes, ROOT);
-      if (!source) return null;
-      sources.push(source);
-    }
-    const sizes = sources.map(sourceDimensions);
-    const width = sizes[0].width;
-    const height = sizes.reduce((sum, size) => sum + size.height, 0);
-    if (!width || !height) return null;
-    let canvas;
-    try {
-      if (typeof OffscreenCanvas === 'function') canvas = new OffscreenCanvas(width, height);
-      else if (ROOT.document) {
-        canvas = ROOT.document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-      } else return null;
-    } catch (_) { return null; }
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    let y = 0;
-    for (const source of sources) {
-      ctx.drawImage(source, 0, y);
-      y += sourceDimensions(source).height;
-    }
-    // 拼接不做有损重编码：输出 PNG，像素与原切片完全一致。
-    const blob = await canvasToBlob(canvas, 'image/png', undefined);
-    if (!blob) return null;
-    const buffer = await blob.arrayBuffer();
-    const bytes = new Uint8Array(buffer);
-    if (!bytes.length) return null;
-    return { name: '', bytes, ext: 'png', section: 'detail', width, height, stitched: true };
-  } catch (_) {
-    return null;
-  } finally {
-    for (const source of sources) {
-      try { if (source.close) source.close(); } catch (_) { /* ignore */ }
-    }
-  }
+  const merged = await stitchDetailImages(entries, ROOT);
+  if (!merged) return null;
+  return {
+    name: '', bytes: merged.bytes, ext: 'png',
+    section: 'detail', width: merged.width, height: merged.height, stitched: true
+  };
 }
 
 // Pack one fetched image into a zip entry payload (name assigned later, per section).
