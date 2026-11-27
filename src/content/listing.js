@@ -666,18 +666,31 @@ async function stepCreate() {
 async function deleteAllDetailImages() {
   const field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 60000);
   if (!field) throw new Error('找不到详情页图片区域');
-  // 进入第二步后页面才异步填入默认详情图，操作太快会一张都删不到。
+  // 进入第二步后页面才异步填入默认详情图；真机发现这些图会长时间处于
+  // 「上传中...」状态，此时缩略图上根本没有删除控件，太早操作会一张都删不到。
   await waitFor(() => all('img', field).length > 0, 60000, 300);
-  await delay(4000);
+  const uploading = () => all('.upload-trigger', field)
+    .some(card => textOf(card).includes('上传中'));
+  await waitFor(() => !uploading(), 120000, 500);
+  await delay(2000);
   let guard = 0;
   while (guard++ < 60) {
+    const cards = all('.upload-trigger', field).filter(card => card.querySelector('img'));
+    if (!cards.length) break;
+    // 删除操作要 hover 到缩略图上才出现，先发 hover 事件再找控件。
+    for (const type of ['mouseenter', 'mouseover', 'mousemove']) {
+      cards[0].dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    }
+    await delay(300);
     const remove = all('.trigger-opera__item', field).find(el => textOf(el) === '删除');
-    if (!remove) break;
-    const before = all('img', field).length;
+    if (!remove) {
+      appendLog('详情图删除控件未出现，停止删除');
+      break;
+    }
+    const before = cards.length;
     clickElement(remove);
-    await delay(500);
-    // 等这张真的被移除再删下一张，避免快速连点落在同一张上。
-    await waitFor(() => all('img', field).length < before, 5000, 150);
+    await waitFor(() => all('.upload-trigger', field).filter(card => card.querySelector('img')).length < before,
+      10000, 200);
   }
 }
 

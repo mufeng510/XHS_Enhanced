@@ -967,15 +967,29 @@
     const field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 6e4);
     if (!field) throw new Error("找不到详情页图片区域");
     await waitFor(() => all("img", field).length > 0, 6e4, 300);
-    await delay(4e3);
+    const uploading = () => all(".upload-trigger", field).some((card) => textOf(card).includes("上传中"));
+    await waitFor(() => !uploading(), 12e4, 500);
+    await delay(2e3);
     let guard = 0;
     while (guard++ < 60) {
+      const cards = all(".upload-trigger", field).filter((card) => card.querySelector("img"));
+      if (!cards.length) break;
+      for (const type of ["mouseenter", "mouseover", "mousemove"]) {
+        cards[0].dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      }
+      await delay(300);
       const remove = all(".trigger-opera__item", field).find((el) => textOf(el) === "删除");
-      if (!remove) break;
-      const before = all("img", field).length;
+      if (!remove) {
+        appendLog("详情图删除控件未出现，停止删除");
+        break;
+      }
+      const before = cards.length;
       clickElement(remove);
-      await delay(500);
-      await waitFor(() => all("img", field).length < before, 5e3, 150);
+      await waitFor(
+        () => all(".upload-trigger", field).filter((card) => card.querySelector("img")).length < before,
+        1e4,
+        200
+      );
     }
   }
   async function stepDetail() {
