@@ -621,15 +621,20 @@ async function selectImagesByPrefix(prefix, count, dialog) {
     const ordinal = match ? match[1] : null;
     if (ordinal && !byOrdinal.has(ordinal)) byOrdinal.set(ordinal, card);
   }
-  const chosen = Array.from(byOrdinal.entries())
+  const chosenAlts = Array.from(byOrdinal.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
     .slice(0, Math.max(0, count))
-    .map(entry => entry[1]);
-  if (!await trustedClicks(chosen)) {
-    for (const card of chosen) {
-      clickElement(card);
-      await delay(60);
-    }
+    .map(entry => String(entry[1].querySelector('img.card-image').getAttribute('alt') || ''));
+  // 每点一张都重新按 alt 取卡片并算坐标：批量一次传入时，选中会改变网格布局，
+  // 后面的坐标就偏了，实测 17 张只选中 7 张。
+  for (const alt of chosenAlts) {
+    const card = await waitFor(() => {
+      const d = currentDialog() || dialog;
+      return all('.material-image-card', d).find(c => c.querySelector('img.card-image')?.getAttribute('alt') === alt) || null;
+    }, 8000, 150);
+    if (!card) continue;
+    if (!await trustedClicks([card])) clickElement(card);
+    await delay(150);
   }
   return chosen.length;
 }

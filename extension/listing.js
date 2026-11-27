@@ -923,12 +923,15 @@
       const ordinal = match ? match[1] : null;
       if (ordinal && !byOrdinal.has(ordinal)) byOrdinal.set(ordinal, card);
     }
-    const chosen = Array.from(byOrdinal.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(0, Math.max(0, count)).map((entry) => entry[1]);
-    if (!await trustedClicks(chosen)) {
-      for (const card of chosen) {
-        clickElement(card);
-        await delay(60);
-      }
+    const chosenAlts = Array.from(byOrdinal.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(0, Math.max(0, count)).map((entry) => String(entry[1].querySelector("img.card-image").getAttribute("alt") || ""));
+    for (const alt of chosenAlts) {
+      const card = await waitFor(() => {
+        const d = currentDialog() || dialog;
+        return all(".material-image-card", d).find((c) => c.querySelector("img.card-image")?.getAttribute("alt") === alt) || null;
+      }, 8e3, 150);
+      if (!card) continue;
+      if (!await trustedClicks([card])) clickElement(card);
+      await delay(150);
     }
     return chosen.length;
   }
