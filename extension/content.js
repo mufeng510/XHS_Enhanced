@@ -2975,6 +2975,8 @@
           skuEntries = [];
         }
       }
+      const attrBody = ROOT.document.documentElement.getAttribute("data-xhs-variant-body");
+      if (!lastVariantBody && attrBody) lastVariantBody = attrBody;
       const variantPrices = extractSkuPrices(lastVariantBody);
       const fallbackPrice = extractDisplayedPrice(ROOT.document ? ROOT.document.body.innerText : "");
       let specGroups = [];

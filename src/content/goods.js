@@ -692,6 +692,10 @@ async function onAutoList() {
     if (skuEnabled) {
       try { skuEntries = await collectSkuVariants(); } catch (_) { skuEntries = []; }
     }
+    // MAIN world 钩子把响应体写到共享 DOM 属性上；用它补齐 isolated world
+    // 没收到的消息，否则每个组合都会退回展示价。
+    const attrBody = ROOT.document.documentElement.getAttribute('data-xhs-variant-body');
+    if (!lastVariantBody && attrBody) lastVariantBody = attrBody;
     const variantPrices = extractSkuPrices(lastVariantBody);
     const fallbackPrice = extractDisplayedPrice(ROOT.document ? ROOT.document.body.innerText : '');
     let specGroups = [];

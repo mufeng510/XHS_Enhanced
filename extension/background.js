@@ -282,6 +282,10 @@
             } catch (e) {
             }
             try {
+              document.documentElement.setAttribute("data-xhs-variant-body", body);
+            } catch (e) {
+            }
+            try {
               document.dispatchEvent(new CustomEvent("xhs-enhanced-sku-body", { detail: body }));
             } catch (e) {
             }
