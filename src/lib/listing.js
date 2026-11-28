@@ -85,6 +85,15 @@ export function buildFolderName(title, exists, now) {
   return Array.from(base).slice(0, Math.max(1, room)).join('') + suffix;
 }
 
+// 测试期：每轮文件夹名带秒级时间戳，避免同一分钟内重跑撞名。
+export function buildTestFolderName(title, now) {
+  const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
+  const suffix = '-' + pad2(date.getMonth() + 1) + pad2(date.getDate())
+    + pad2(date.getHours()) + pad2(date.getMinutes()) + pad2(date.getSeconds());
+  const base = sanitizeFileName(title || '', '商品', FOLDER_NAME_MAX);
+  return Array.from(base).slice(0, Math.max(1, FOLDER_NAME_MAX - suffix.length)).join('') + suffix;
+}
+
 function findPriceDeep(value, depth = 0) {
   if (value == null || depth > 4) return null;
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) return String(value);

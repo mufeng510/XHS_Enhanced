@@ -12,7 +12,7 @@ import {
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
   FOLDER_NAME_MAX,
-  buildFolderName, nextStep, isListingPayload
+  buildFolderName, buildTestFolderName, nextStep, isListingPayload
 } from '../lib/listing.js';
 
 const ROOT = getRootSafe();
@@ -459,7 +459,7 @@ async function stepFolder() {
   // payload.title 已经按「·」截断过，这里不能再截一次。
   const baseTitle = payload.title;
   let folderName = TEST_UNIQUE_FOLDER
-    ? buildFolderName(baseTitle, true, new Date())
+    ? buildTestFolderName(baseTitle, new Date())
     : buildFolderName(baseTitle, folderNames().includes(baseTitle), new Date());
   let created = false;
   for (let attempt = 0; attempt < 2 && !created; attempt += 1) {

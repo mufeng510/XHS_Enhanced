@@ -368,6 +368,12 @@
     const room = FOLDER_NAME_MAX - suffix.length;
     return Array.from(base).slice(0, Math.max(1, room)).join("") + suffix;
   }
+  function buildTestFolderName(title, now) {
+    const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
+    const suffix = "-" + pad2(date.getMonth() + 1) + pad2(date.getDate()) + pad2(date.getHours()) + pad2(date.getMinutes()) + pad2(date.getSeconds());
+    const base = sanitizeFileName(title || "", "商品", FOLDER_NAME_MAX);
+    return Array.from(base).slice(0, Math.max(1, FOLDER_NAME_MAX - suffix.length)).join("") + suffix;
+  }
   function isListingPayload(value) {
     if (!value || typeof value !== "object") return false;
     return Array.isArray(value.images) === false && Boolean(value.images && Array.isArray(value.images.main) && Array.isArray(value.images.detail)) && Array.isArray(value.skus) && typeof value.title === "string";
@@ -783,7 +789,7 @@
     setStatus("正在创建图片文件夹…");
     paddle();
     const baseTitle = payload.title;
-    let folderName = TEST_UNIQUE_FOLDER ? buildFolderName(baseTitle, true, /* @__PURE__ */ new Date()) : buildFolderName(baseTitle, folderNames().includes(baseTitle), /* @__PURE__ */ new Date());
+    let folderName = TEST_UNIQUE_FOLDER ? buildTestFolderName(baseTitle, /* @__PURE__ */ new Date()) : buildFolderName(baseTitle, folderNames().includes(baseTitle), /* @__PURE__ */ new Date());
     let created = false;
     for (let attempt = 0; attempt < 2 && !created; attempt += 1) {
       await clickTextWhenReady("button", "新建文件夹");
