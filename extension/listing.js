@@ -1140,6 +1140,14 @@
       return { color: lastColor, size };
     };
     for (let pass = 0; pass < 3; pass += 1) {
+      let holder = all("table", priceField).find((t) => all("tbody tr", t).length) || headerTable;
+      while (holder && holder !== priceField && !(holder.scrollHeight > holder.clientHeight + 20)) {
+        holder = holder.parentElement;
+      }
+      if (holder && holder !== priceField) {
+        holder.scrollTop = pass === 1 ? holder.scrollHeight : 0;
+        await delay(300);
+      }
       const current = all("table", priceField).find((t) => all("tbody tr", t).length) || headerTable;
       const rows = all("tbody tr", current);
       rowCount = rows.length;

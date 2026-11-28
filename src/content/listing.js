@@ -882,8 +882,16 @@ async function fillPriceTable() {
     return { color: lastColor, size };
   };
   for (let pass = 0; pass < 3; pass += 1) {
-    // 表格会在规格值填入后重新渲染、行数变多；每轮重新取当前表格和行，
-    // 否则前面新建的行不会被填到。
+    // 价格表是虚拟滚动的，只有可视行在 DOM 里；每轮滚动到不同位置，
+    // 让未渲染的行（如第一行 橙色-73）出现后再填。
+    let holder = (all('table', priceField).find(t => all('tbody tr', t).length) || headerTable);
+    while (holder && holder !== priceField && !(holder.scrollHeight > holder.clientHeight + 20)) {
+      holder = holder.parentElement;
+    }
+    if (holder && holder !== priceField) {
+      holder.scrollTop = pass === 1 ? holder.scrollHeight : 0;
+      await delay(300);
+    }
     const current = all('table', priceField).find(t => all('tbody tr', t).length) || headerTable;
     const rows = all('tbody tr', current);
     rowCount = rows.length;
