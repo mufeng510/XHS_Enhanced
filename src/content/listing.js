@@ -857,7 +857,14 @@ async function fillPriceTable() {
   const colorNames = (payload.skus || []).map(s => String(s.name || '')).filter(Boolean);
   let lastColor = '';
   const specsOf = (row, index) => {
-    const lines = all('td', row).map(c => textOf(c).split('\n')[0].trim());
+    const lines = [];
+    for (const cell of all('td', row)) {
+      const raw = typeof cell.innerText === 'string' ? cell.innerText : String(cell.textContent || '');
+      for (const part of raw.split('\n')) {
+        const t = part.trim();
+        if (t) lines.push(t);
+      }
+    }
     const color = lines.find(t => colorNames.includes(t));
     if (color) lastColor = color;
     const nums = lines.filter(t => /^\d+$/.test(t));
