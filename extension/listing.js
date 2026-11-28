@@ -1118,18 +1118,19 @@
       for (const value of group.values || []) sizeValues.add(String(value));
     }
     let lastColor = "";
-    const specsOf = (row) => {
+    const specsOf = (row, index) => {
       const cells = all("td", row);
       const fixedCells = cells.filter((c) => /d-table__cell--fixed-left/.test(String(c.className || "")));
       const lines = fixedCells.map((c) => textOf(c).split("\n")[0].trim());
       if (fixedCells.length >= 3) lastColor = lines[0];
-      const size = lines.find((t) => sizeValues.has(t)) || "";
+      const nums = lines.filter((t) => /^\d+$/.test(t));
+      const size = nums.find((t) => sizeValues.has(t)) || nums.find((t) => Number(t) !== index + 1) || "";
       return { color: lastColor, size };
     };
     for (let pass = 0; pass < 2; pass += 1) {
       for (let i = 0; i < rows.length; i += 1) {
         const { cells, price, stock, market } = colFor(rows[i]);
-        const { color, size } = specsOf(rows[i]);
+        const { color, size } = specsOf(rows[i], i);
         const candidates = [color + "|" + size, size + "|" + color, color, size];
         let value = "";
         for (const key of candidates) {

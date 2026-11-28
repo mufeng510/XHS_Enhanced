@@ -855,18 +855,22 @@ async function fillPriceTable() {
     for (const value of group.values || []) sizeValues.add(String(value));
   }
   let lastColor = '';
-  const specsOf = row => {
+  const specsOf = (row, index) => {
     const cells = all('td', row);
     const fixedCells = cells.filter(c => /d-table__cell--fixed-left/.test(String(c.className || '')));
     const lines = fixedCells.map(c => textOf(c).split('\n')[0].trim());
     if (fixedCells.length >= 3) lastColor = lines[0];
-    const size = lines.find(t => sizeValues.has(t)) || '';
+    const nums = lines.filter(t => /^\d+$/.test(t));
+    // 固定列里混有行号（等于 index+1），先按已知规格值找，再排除行号。
+    const size = nums.find(t => sizeValues.has(t))
+      || nums.find(t => Number(t) !== index + 1)
+      || '';
     return { color: lastColor, size };
   };
   for (let pass = 0; pass < 2; pass += 1) {
     for (let i = 0; i < rows.length; i += 1) {
       const { cells, price, stock, market } = colFor(rows[i]);
-      const { color, size } = specsOf(rows[i]);
+      const { color, size } = specsOf(rows[i], i);
       // 每个最细组合售价可能不同；按 颜色|尺码 查表，找不到再退回展示价。
       const candidates = [color + '|' + size, size + '|' + color, color, size];
       let value = '';
