@@ -854,14 +854,14 @@ async function fillPriceTable() {
     if (/颜色|color/i.test(group.name || '')) continue;
     for (const value of group.values || []) sizeValues.add(String(value));
   }
+  const colorNames = (payload.skus || []).map(s => String(s.name || '')).filter(Boolean);
   let lastColor = '';
   const specsOf = (row, index) => {
-    const cells = all('td', row);
-    const fixedCells = cells.filter(c => /d-table__cell--fixed-left/.test(String(c.className || '')));
-    const lines = fixedCells.map(c => textOf(c).split('\n')[0].trim());
-    if (fixedCells.length >= 3) lastColor = lines[0];
+    const lines = all('td', row).map(c => textOf(c).split('\n')[0].trim());
+    const color = lines.find(t => colorNames.includes(t));
+    if (color) lastColor = color;
     const nums = lines.filter(t => /^\d+$/.test(t));
-    // 固定列里混有行号（等于 index+1），先按已知规格值找，再排除行号。
+    // 数字里混着行号（index+1），优先按采集到的规格值匹配，再排除行号。
     const size = nums.find(t => sizeValues.has(t))
       || nums.find(t => Number(t) !== index + 1)
       || '';
