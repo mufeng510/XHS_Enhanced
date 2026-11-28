@@ -2073,7 +2073,7 @@
     if (!Array.isArray(templates)) return [];
     return templates.map((item) => findPriceDeep(item));
   }
-  var PRICE_KEYS = ["dealPrice", "price", "salePrice", "finalPrice", "promoPrice", "priceText", "salePriceText", "minPrice"];
+  var PRICE_KEYS = ["priceText", "price", "salePrice", "finalPrice", "promoPrice", "salePriceText", "minPrice", "dealPrice"];
   var SPEC_VALUE_KEYS = ["value", "specValue", "text", "name", "title"];
   function specValuesOf(node) {
     const values = [];
@@ -2113,7 +2113,7 @@
         const variants = item && item.contentE1 && item.contentE1.variants;
         const values = Array.isArray(variants) ? variants.map((v) => normalizeSpace(v && v.value)).filter(Boolean) : [];
         const header = item && item.headerV4;
-        const price = normalizeSpace(header && header.dealPrice) || normalizeSpace(header && header.priceText);
+        const price = normalizeSpace(header && header.priceText) || normalizeSpace(header && header.price) || normalizeSpace(header && header.dealPrice);
         if (!values.length || !price) continue;
         const sorted = values.slice().sort().join("|");
         map[sorted] = price;

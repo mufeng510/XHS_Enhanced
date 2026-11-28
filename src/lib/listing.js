@@ -128,7 +128,7 @@ export function extractSkuPrices(body) {
 // 从 /toc/variant 响应里抽「每个最细规格组合」的价格。结构随页面版本变化，
 // 这里容忍地遍历所有对象：同时含价格字段和规格值字段的节点就是一条 SKU。
 // 返回的 key 用规格值拼接（排序后），调用方按组合行里的规格值查表。
-const PRICE_KEYS = ['dealPrice', 'price', 'salePrice', 'finalPrice', 'promoPrice', 'priceText', 'salePriceText', 'minPrice'];
+const PRICE_KEYS = ['priceText', 'price', 'salePrice', 'finalPrice', 'promoPrice', 'salePriceText', 'minPrice', 'dealPrice'];
 const SPEC_VALUE_KEYS = ['value', 'specValue', 'text', 'name', 'title'];
 
 function specValuesOf(node) {
@@ -170,8 +170,10 @@ export function extractVariantPriceMap(body) {
       const values = Array.isArray(variants)
         ? variants.map(v => normalizeSpace(v && v.value)).filter(Boolean) : [];
       const header = item && item.headerV4;
-      const price = normalizeSpace(header && header.dealPrice)
-        || normalizeSpace(header && header.priceText);
+      // 用户要求填原价（划线价），不是到手价 dealPrice。
+      const price = normalizeSpace(header && header.priceText)
+        || normalizeSpace(header && header.price)
+        || normalizeSpace(header && header.dealPrice);
       if (!values.length || !price) continue;
       const sorted = values.slice().sort().join('|');
       map[sorted] = price;

@@ -1117,7 +1117,14 @@
       for (const value of group.values || []) sizeValues.add(String(value));
     }
     const colorNames = (payload.skus || []).map((s) => String(s.name || "")).filter(Boolean);
-    let lastColor = "";
+    let lastColor = colorNames[0] || "";
+    const firstSize = (() => {
+      for (const group of payload.specs || []) {
+        if (/颜色|color/i.test(group.name || "")) continue;
+        return String((group.values || [])[0] || "");
+      }
+      return "";
+    })();
     const specsOf = (row, index) => {
       const lines = [];
       for (const cell of all("td", row)) {
@@ -1130,7 +1137,7 @@
       const color = lines.find((t) => colorNames.includes(t));
       if (color) lastColor = color;
       const nums = lines.filter((t) => /^\d+$/.test(t));
-      const size = nums.find((t) => sizeValues.has(t)) || nums.find((t) => Number(t) > rows.length) || "";
+      const size = nums.find((t) => sizeValues.has(t)) || nums.find((t) => Number(t) > rows.length) || (index === 0 ? firstSize : "");
       return { color: lastColor, size };
     };
     for (let pass = 0; pass < 2; pass += 1) {

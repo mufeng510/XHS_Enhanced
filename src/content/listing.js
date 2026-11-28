@@ -854,7 +854,16 @@ async function fillPriceTable() {
     for (const value of group.values || []) sizeValues.add(String(value));
   }
   const colorNames = (payload.skus || []).map(s => String(s.name || '')).filter(Boolean);
-  let lastColor = '';
+  // 第一行是第一个颜色 × 第一个尺码；若单元格文字解析失败也用它兜底，
+  // 否则最上面那行会空着。
+  let lastColor = colorNames[0] || '';
+  const firstSize = (() => {
+    for (const group of payload.specs || []) {
+      if (/颜色|color/i.test(group.name || '')) continue;
+      return String((group.values || [])[0] || '');
+    }
+    return '';
+  })();
   const specsOf = (row, index) => {
     const lines = [];
     for (const cell of all('td', row)) {
@@ -870,7 +879,7 @@ async function fillPriceTable() {
     // 数字里混着行号（index+1），优先按采集到的规格值匹配，再排除行号。
     const size = nums.find(t => sizeValues.has(t))
       || nums.find(t => Number(t) > rows.length)
-      || '';
+      || (index === 0 ? firstSize : '');
     return { color: lastColor, size };
   };
   for (let pass = 0; pass < 2; pass += 1) {
