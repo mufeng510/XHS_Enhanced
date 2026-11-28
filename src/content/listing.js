@@ -831,8 +831,7 @@ async function fillPriceTable() {
   // 价格区有两个 table：吸顶表头（有 th、tbody 0 行）和真实数据行（无 th）。
   const tables = all('table', priceField);
   const headerTable = tables.find(t => all('th', t).length) || tables[0];
-  const table = await waitFor(() => tables.find(t => all('tbody tr', t).length) || headerTable, 60000);
-  const rows = all('tbody tr', table);
+  await waitFor(() => tables.find(t => all('tbody tr', t).length) || headerTable, 60000);
   // 颜色分类列用 rowspan=N，后续行少一个 td，固定下标会错位（售价写进库存、
   // 库存写进市场价）。用每行的 fixed-left 单元格数量定位：其后第一格是售价、
   // 第二格是库存、第三格是市场价。
@@ -841,7 +840,6 @@ async function fillPriceTable() {
     const fixed = cells.filter(c => /d-table__cell--fixed-left/.test(String(c.className || ''))).length;
     return { cells, price: fixed, stock: fixed + 1, market: fixed + 2 };
   };
-  if (!rows.length) throw new Error('价格表没有 SKU 行');
   // 多维规格时「价格及库存」由千帆按组合自动生成全部行，而 payload 只有
   // 颜色层规格图；售价统一用对标商品展示价，库存 9999，不受 skus.length 限制。
   const commonPrice = (payload.skus[0] && payload.skus[0].price) || '';
@@ -857,6 +855,7 @@ async function fillPriceTable() {
   // 第一行是第一个颜色 × 第一个尺码；若单元格文字解析失败也用它兜底，
   // 否则最上面那行会空着。
   let lastColor = colorNames[0] || '';
+  let rowCount = 0;
   const firstSize = (() => {
     for (const group of payload.specs || []) {
       if (/颜色|color/i.test(group.name || '')) continue;
@@ -878,11 +877,21 @@ async function fillPriceTable() {
     const nums = lines.filter(t => /^\d+$/.test(t));
     // 数字里混着行号（index+1），优先按采集到的规格值匹配，再排除行号。
     const size = nums.find(t => sizeValues.has(t))
-      || nums.find(t => Number(t) > rows.length)
+      || nums.find(t => Number(t) > rowCount)
       || (index === 0 ? firstSize : '');
     return { color: lastColor, size };
   };
-  for (let pass = 0; pass < 2; pass += 1) {
+  for (let pass = 0; pass < 3; pass += 1) {
+    // 表格会在规格值填入后重新渲染、行数变多；每轮重新取当前表格和行，
+    // 否则前面新建的行不会被填到。
+    const current = all('table', priceField).find(t => all('tbody tr', t).length) || headerTable;
+    const rows = all('tbody tr', current);
+    rowCount = rows.length;
+    lastColor = colorNames[0] || '';
+    if (!rows.length) {
+      await delay(500);
+      continue;
+    }
     for (let i = 0; i < rows.length; i += 1) {
       const { cells, price, stock, market } = colFor(rows[i]);
       const { color, size } = specsOf(rows[i], i);

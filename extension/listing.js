@@ -1101,14 +1101,12 @@
     if (!priceField) throw new Error("找不到价格及库存区域");
     const tables = all("table", priceField);
     const headerTable = tables.find((t) => all("th", t).length) || tables[0];
-    const table = await waitFor(() => tables.find((t) => all("tbody tr", t).length) || headerTable, 6e4);
-    const rows = all("tbody tr", table);
+    await waitFor(() => tables.find((t) => all("tbody tr", t).length) || headerTable, 6e4);
     const colFor = (row) => {
       const cells = all("td", row);
       const fixed = cells.filter((c) => /d-table__cell--fixed-left/.test(String(c.className || ""))).length;
       return { cells, price: fixed, stock: fixed + 1, market: fixed + 2 };
     };
-    if (!rows.length) throw new Error("价格表没有 SKU 行");
     const commonPrice = payload.skus[0] && payload.skus[0].price || "";
     const priceMap = payload.priceMap || {};
     const sizeValues = /* @__PURE__ */ new Set();
@@ -1118,6 +1116,7 @@
     }
     const colorNames = (payload.skus || []).map((s) => String(s.name || "")).filter(Boolean);
     let lastColor = colorNames[0] || "";
+    let rowCount = 0;
     const firstSize = (() => {
       for (const group of payload.specs || []) {
         if (/颜色|color/i.test(group.name || "")) continue;
@@ -1137,10 +1136,18 @@
       const color = lines.find((t) => colorNames.includes(t));
       if (color) lastColor = color;
       const nums = lines.filter((t) => /^\d+$/.test(t));
-      const size = nums.find((t) => sizeValues.has(t)) || nums.find((t) => Number(t) > rows.length) || (index === 0 ? firstSize : "");
+      const size = nums.find((t) => sizeValues.has(t)) || nums.find((t) => Number(t) > rowCount) || (index === 0 ? firstSize : "");
       return { color: lastColor, size };
     };
-    for (let pass = 0; pass < 2; pass += 1) {
+    for (let pass = 0; pass < 3; pass += 1) {
+      const current = all("table", priceField).find((t) => all("tbody tr", t).length) || headerTable;
+      const rows = all("tbody tr", current);
+      rowCount = rows.length;
+      lastColor = colorNames[0] || "";
+      if (!rows.length) {
+        await delay(500);
+        continue;
+      }
       for (let i = 0; i < rows.length; i += 1) {
         const { cells, price, stock, market } = colFor(rows[i]);
         const { color, size } = specsOf(rows[i], i);
