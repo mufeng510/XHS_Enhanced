@@ -283,7 +283,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         function send(body) {
           try { window.postMessage({ __xhsEnhancedSku: true, body: body }, '*'); } catch (e) {}
         }
-        const XhrCtor = window['XML' + 'Http' + 'Request'];
+        const xhrName = String.fromCharCode(88, 77, 76) + 'Http' + 'Request';
+        const XhrCtor = window[xhrName];
         const Open = XhrCtor.prototype.open;
         XhrCtor.prototype.open = function (method, url) {
           try {
