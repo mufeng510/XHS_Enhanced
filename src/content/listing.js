@@ -884,7 +884,7 @@ async function fillPriceTable() {
   for (let pass = 0; pass < 3; pass += 1) {
     // 价格表是虚拟滚动的，只有可视行在 DOM 里；每轮滚动到不同位置，
     // 让未渲染的行（如第一行 橙色-73）出现后再填。
-    let holder = (all('table', priceField).find(t => all('tbody tr', t).length) || headerTable);
+    let holder = (all('table', priceField).find(t => all('tbody tr', t).length) || headerTable).parentElement;
     while (holder && holder !== priceField && !(holder.scrollHeight > holder.clientHeight + 20)) {
       holder = holder.parentElement;
     }

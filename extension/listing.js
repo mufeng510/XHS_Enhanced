@@ -1140,7 +1140,7 @@
       return { color: lastColor, size };
     };
     for (let pass = 0; pass < 3; pass += 1) {
-      let holder = all("table", priceField).find((t) => all("tbody tr", t).length) || headerTable;
+      let holder = (all("table", priceField).find((t) => all("tbody tr", t).length) || headerTable).parentElement;
       while (holder && holder !== priceField && !(holder.scrollHeight > holder.clientHeight + 20)) {
         holder = holder.parentElement;
       }
