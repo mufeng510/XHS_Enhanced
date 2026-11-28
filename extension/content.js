@@ -2517,14 +2517,18 @@
       if (res && res.ok) doc.documentElement.setAttribute(SKU_HOOK_ATTR, "1");
     });
   }
-  function onSkuMessage(event) {
-    const data = event && event.data;
-    if (!data || data.__xhsEnhancedSku !== true || typeof data.body !== "string") return;
-    lastVariantBody = data.body;
+  function onSkuBody(body) {
+    if (typeof body !== "string" || !body) return;
+    lastVariantBody = body;
     if (!pendingSkuResolve) return;
     const resolve = pendingSkuResolve;
     pendingSkuResolve = null;
-    resolve(data.body);
+    resolve(body);
+  }
+  function onSkuMessage(event) {
+    const data = event && event.data;
+    if (!data || data.__xhsEnhancedSku !== true || typeof data.body !== "string") return;
+    onSkuBody(data.body);
   }
   function waitForSkuData(timeoutMs) {
     return new Promise((resolve) => {
@@ -3180,6 +3184,7 @@
     installSkuNetworkHook();
     if (!skuMessageBound && typeof ROOT.addEventListener === "function") {
       ROOT.addEventListener("message", onSkuMessage);
+      ROOT.document.addEventListener("xhs-enhanced-sku-body", (event) => onSkuBody(event && event.detail));
       skuMessageBound = true;
     }
     bindObserver();

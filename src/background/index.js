@@ -282,6 +282,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         window.__xhsSkuHookInstalled = true;
         function send(body) {
           try { window.postMessage({ __xhsEnhancedSku: true, body: body }, '*'); } catch (e) {}
+          try {
+            document.dispatchEvent(new CustomEvent('xhs-enhanced-sku-body', { detail: body }));
+          } catch (e) {}
         }
         const xhrName = String.fromCharCode(88, 77, 76) + 'Http' + 'Request';
         const XhrCtor = window[xhrName];

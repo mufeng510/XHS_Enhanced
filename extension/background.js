@@ -281,6 +281,10 @@
               window.postMessage({ __xhsEnhancedSku: true, body }, "*");
             } catch (e) {
             }
+            try {
+              document.dispatchEvent(new CustomEvent("xhs-enhanced-sku-body", { detail: body }));
+            } catch (e) {
+            }
           }
           const xhrName = String.fromCharCode(88, 77, 76) + "HttpRequest";
           const XhrCtor = window[xhrName];

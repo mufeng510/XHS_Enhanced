@@ -231,14 +231,19 @@ function installSkuNetworkHook() {
   });
 }
 
-function onSkuMessage(event) {
-  const data = event && event.data;
-  if (!data || data.__xhsEnhancedSku !== true || typeof data.body !== 'string') return;
-  lastVariantBody = data.body; // 完整响应体：除预览图外还可能带各规格售价。
+function onSkuBody(body) {
+  if (typeof body !== 'string' || !body) return;
+  lastVariantBody = body; // 完整响应体：除预览图外还可能带各规格售价。
   if (!pendingSkuResolve) return;
   const resolve = pendingSkuResolve;
   pendingSkuResolve = null;
-  resolve(data.body);
+  resolve(body);
+}
+
+function onSkuMessage(event) {
+  const data = event && event.data;
+  if (!data || data.__xhsEnhancedSku !== true || typeof data.body !== 'string') return;
+  onSkuBody(data.body);
 }
 
 function waitForSkuData(timeoutMs) {
@@ -913,6 +918,8 @@ export function ensureGoodsPanel() {
   installSkuNetworkHook();
   if (!skuMessageBound && typeof ROOT.addEventListener === 'function') {
     ROOT.addEventListener('message', onSkuMessage);
+    // CustomEvent 走共享 DOM，保证跨 world 一定能收到响应体。
+    ROOT.document.addEventListener('xhs-enhanced-sku-body', event => onSkuBody(event && event.detail));
     skuMessageBound = true;
   }
   bindObserver();
