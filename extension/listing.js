@@ -1112,13 +1112,18 @@
     const commonPrice = payload.skus[0] && payload.skus[0].price || "";
     const priceMap = payload.priceMap || {};
     appendLog("价格映射 " + Object.keys(priceMap).length + " 项");
+    const sizeValues = /* @__PURE__ */ new Set();
+    for (const group of payload.specs || []) {
+      if (/颜色|color/i.test(group.name || "")) continue;
+      for (const value of group.values || []) sizeValues.add(String(value));
+    }
     let lastColor = "";
     const specsOf = (row) => {
       const cells = all("td", row);
       const fixedCells = cells.filter((c) => /d-table__cell--fixed-left/.test(String(c.className || "")));
       const lines = fixedCells.map((c) => textOf(c).split("\n")[0].trim());
       if (fixedCells.length >= 3) lastColor = lines[0];
-      const size = lines.find((t) => /^\d+$/.test(t)) || "";
+      const size = lines.find((t) => sizeValues.has(t)) || "";
       return { color: lastColor, size };
     };
     for (let pass = 0; pass < 2; pass += 1) {

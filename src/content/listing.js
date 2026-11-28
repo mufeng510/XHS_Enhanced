@@ -847,13 +847,20 @@ async function fillPriceTable() {
   const commonPrice = (payload.skus[0] && payload.skus[0].price) || '';
   const priceMap = payload.priceMap || {};
   appendLog('价格映射 ' + Object.keys(priceMap).length + ' 项');
+  // 固定列里既可能是「颜色/尺码/行号」也可能是「颜色/行号/尺码」，
+  // 不能靠第一个数字当尺码；用采集到的规格值集合精确匹配。
+  const sizeValues = new Set();
+  for (const group of payload.specs || []) {
+    if (/颜色|color/i.test(group.name || '')) continue;
+    for (const value of group.values || []) sizeValues.add(String(value));
+  }
   let lastColor = '';
   const specsOf = row => {
     const cells = all('td', row);
     const fixedCells = cells.filter(c => /d-table__cell--fixed-left/.test(String(c.className || '')));
     const lines = fixedCells.map(c => textOf(c).split('\n')[0].trim());
     if (fixedCells.length >= 3) lastColor = lines[0];
-    const size = lines.find(t => /^\d+$/.test(t)) || '';
+    const size = lines.find(t => sizeValues.has(t)) || '';
     return { color: lastColor, size };
   };
   for (let pass = 0; pass < 2; pass += 1) {
