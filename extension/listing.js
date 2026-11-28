@@ -1111,6 +1111,7 @@
     if (!rows.length) throw new Error("价格表没有 SKU 行");
     const commonPrice = payload.skus[0] && payload.skus[0].price || "";
     const priceMap = payload.priceMap || {};
+    appendLog("价格映射 " + Object.keys(priceMap).length + " 项");
     let lastColor = "";
     const specsOf = (row) => {
       const cells = all("td", row);
@@ -1133,6 +1134,7 @@
           }
         }
         if (!value) value = commonPrice || payload.skus[i] && payload.skus[i].price || "";
+        if (i === 0 || i === rows.length - 1) appendLog("价格行 " + color + "/" + size + " -> " + value);
         if (cells[price]) setInputValue(all("input", cells[price])[0], value);
         if (cells[stock]) setInputValue(all("input", cells[stock])[0], DEFAULT_INVENTORY);
         if (cells[market]) setInputValue(all("input", cells[market])[0], "");

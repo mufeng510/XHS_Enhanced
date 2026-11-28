@@ -846,6 +846,7 @@ async function fillPriceTable() {
   // 颜色层规格图；售价统一用对标商品展示价，库存 9999，不受 skus.length 限制。
   const commonPrice = (payload.skus[0] && payload.skus[0].price) || '';
   const priceMap = payload.priceMap || {};
+  appendLog('价格映射 ' + Object.keys(priceMap).length + ' 项');
   let lastColor = '';
   const specsOf = row => {
     const cells = all('td', row);
@@ -866,6 +867,7 @@ async function fillPriceTable() {
         if (key && priceMap[key]) { value = priceMap[key]; break; }
       }
       if (!value) value = commonPrice || (payload.skus[i] && payload.skus[i].price) || '';
+      if (i === 0 || i === rows.length - 1) appendLog('价格行 ' + color + '/' + size + ' -> ' + value);
       if (cells[price]) setInputValue(all('input', cells[price])[0], value);
       if (cells[stock]) setInputValue(all('input', cells[stock])[0], DEFAULT_INVENTORY);
       // 清掉之前因列错位写进市场价的库存数字。
