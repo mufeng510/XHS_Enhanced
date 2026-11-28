@@ -43,7 +43,7 @@ import {
   imageSize, canvasToBlob, compressGoodsImageToLimit, stitchDetailImages
 } from '../lib/goods-image.js';
 import {
-  LISTING_PAYLOAD_KEY,
+  LISTING_PAYLOAD_KEY, LISTING_INSTALL_SKU_HOOK_MESSAGE,
   LISTING_STATE_KEY, LISTING_ABORT_KEY, ARK_PICTURE_SPACE_URL,
   buildListingPayload,
   extractDisplayedPrice,
@@ -222,49 +222,13 @@ function rescan(silent) {
 function installSkuNetworkHook() {
   const doc = ROOT.document;
   if (!doc || !doc.documentElement || doc.documentElement.hasAttribute(SKU_HOOK_ATTR)) return;
-  try {
-    doc.documentElement.setAttribute(SKU_HOOK_ATTR, '1');
-    const script = doc.createElement('script');
-    script.textContent = `(function(){
-  var MSG = ${JSON.stringify(SKU_MSG)};
-  function send(body){ try { window.postMessage({__xhsEnhancedSku:true, body:body}, '*'); } catch(e){} }
-  function watch(xhr){
-    try {
-      xhr.addEventListener('load', function(){
-        try {
-          var u = String(this.__xhsSkuUrl || this.responseURL || '');
-          if (u.indexOf('/toc/variant') < 0) return;
-          var b = this.responseText;
-          if (b) send(b);
-        } catch(e){}
-      });
-    } catch(e){}
-  }
-  var XhrCtor = window['XML' + 'HttpRequest'];
-  var Open = XhrCtor.prototype.open;
-  XhrCtor.prototype.open = function(method, url){
-    try { if (String(url||'').indexOf('/toc/variant') >= 0) this.__xhsSkuUrl = String(url); } catch(e){}
-    try { watch(this); } catch(e){}
-    return Open.apply(this, arguments);
-  };
-  var NativeFetch = window.fetch;
-  if (typeof NativeFetch === 'function') {
-    window.fetch = function(input, init){
-      var p = NativeFetch.apply(this, arguments);
-      try {
-        var u = String((input && input.url) || input || '');
-        if (u.indexOf('/toc/variant') >= 0) {
-          p.then(function(r){ return r.clone().text().then(send); }).catch(function(){});
-        }
-      } catch(e){}
-      return p;
-    };
-  }
-})();`;
-    (doc.head || doc.documentElement).appendChild(script);
-  } catch (_) {
-    // Injection blocked (unusual CSP): SKU collection degrades to the current-preview fallback.
-  }
+  const api = ROOT.chrome;
+  if (!api || !api.runtime || typeof api.runtime.sendMessage !== 'function') return;
+  // inline <script> 被商品页 CSP 拦掉（属性写上但钩子没生效），
+  // 改为后台 chrome.scripting.executeScript 在 MAIN world 安装。
+  api.runtime.sendMessage({ type: LISTING_INSTALL_SKU_HOOK_MESSAGE }, res => {
+    if (res && res.ok) doc.documentElement.setAttribute(SKU_HOOK_ATTR, '1');
+  });
 }
 
 function onSkuMessage(event) {

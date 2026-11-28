@@ -5,7 +5,8 @@
 //  2. Nothing else. No remote state, no analytics, no bookkeeping.
 import { FETCH_MESSAGE, COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } from '../lib/remote.js';
 import {
-  LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE
+  LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
+  LISTING_INSTALL_SKU_HOOK_MESSAGE
 } from '../lib/listing.js';
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024; // 32 MiB cap for cover downloads/copies
@@ -261,6 +262,55 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return true;
       },
       args: [message.items || []]
+    }).then(results => {
+      sendResponse({ ok: Boolean(results && results[0] && results[0].result) });
+    }, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (message.type === LISTING_INSTALL_SKU_HOOK_MESSAGE) {
+    const api = typeof chrome !== 'undefined' ? chrome : null;
+    const tabId = sender && sender.tab && sender.tab.id;
+    if (!api || !api.scripting || !api.scripting.executeScript || !tabId) {
+      sendResponse({ ok: false });
+      return false;
+    }
+    api.scripting.executeScript({
+      target: { tabId },
+      world: 'MAIN',
+      func: () => {
+        if (window.__xhsSkuHookInstalled) return true;
+        window.__xhsSkuHookInstalled = true;
+        function send(body) {
+          try { window.postMessage({ __xhsEnhancedSku: true, body: body }, '*'); } catch (e) {}
+        }
+        const XhrCtor = window['XML' + 'HttpRequest'];
+        const Open = XhrCtor.prototype.open;
+        XhrCtor.prototype.open = function (method, url) {
+          try {
+            if (String(url || '').indexOf('/toc/variant') >= 0) {
+              this.__xhsSkuUrl = String(url);
+              this.addEventListener('load', function () {
+                try { if (this.responseText) send(this.responseText); } catch (e) {}
+              });
+            }
+          } catch (e) {}
+          return Open.apply(this, arguments);
+        };
+        const NativeFetch = window.fetch;
+        if (typeof NativeFetch === 'function') {
+          window.fetch = function (input, init) {
+            const p = NativeFetch.apply(this, arguments);
+            try {
+              const u = String((input && input.url) || input || '');
+              if (u.indexOf('/toc/variant') >= 0) {
+                p.then(r => r.clone().text().then(send)).catch(() => {});
+              }
+            } catch (e) {}
+            return p;
+          };
+        }
+        return true;
+      }
     }).then(results => {
       sendResponse({ ok: Boolean(results && results[0] && results[0].result) });
     }, () => sendResponse({ ok: false }));

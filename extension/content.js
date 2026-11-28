@@ -1972,6 +1972,7 @@
   var LISTING_ABORT_KEY = "xhs-enhanced:listing-abort";
   var LISTING_START_MESSAGE = "xhs-enhanced:listing-start";
   var LISTING_INJECT_FILES_MESSAGE = "xhs-enhanced:listing-inject-files";
+  var LISTING_INSTALL_SKU_HOOK_MESSAGE = "xhs-enhanced:listing-install-sku-hook";
   var ARK_PICTURE_SPACE_URL = "https://ark.xiaohongshu.com/app-system/pictureSpace";
   var ARK_CREATE_URL = "https://ark.xiaohongshu.com/app-item/good/create";
   var SHIPPING_TEMPLATE = "全国严谨基础包邮";
@@ -2369,7 +2370,6 @@
   var AUTO_LIST_ID = "xhs-enhanced-goods-auto-list";
   var COLLAPSED_CLASS = "xhs-enhanced-goods-collapsed";
   var SKU_HOOK_ATTR = "data-xhs-enhanced-sku-hook";
-  var SKU_MSG = "xhs-enhanced:sku-variant-data";
   var TITLE_TEXT = "📷 商品高清图下载";
   var COUNT_EMPTY = "未扫描";
   var COUNT_NONE = "未发现小红书商品图片";
@@ -2496,48 +2496,11 @@
   function installSkuNetworkHook() {
     const doc = ROOT.document;
     if (!doc || !doc.documentElement || doc.documentElement.hasAttribute(SKU_HOOK_ATTR)) return;
-    try {
-      doc.documentElement.setAttribute(SKU_HOOK_ATTR, "1");
-      const script = doc.createElement("script");
-      script.textContent = `(function(){
-  var MSG = ${JSON.stringify(SKU_MSG)};
-  function send(body){ try { window.postMessage({__xhsEnhancedSku:true, body:body}, '*'); } catch(e){} }
-  function watch(xhr){
-    try {
-      xhr.addEventListener('load', function(){
-        try {
-          var u = String(this.__xhsSkuUrl || this.responseURL || '');
-          if (u.indexOf('/toc/variant') < 0) return;
-          var b = this.responseText;
-          if (b) send(b);
-        } catch(e){}
-      });
-    } catch(e){}
-  }
-  var XhrCtor = window['XML' + 'HttpRequest'];
-  var Open = XhrCtor.prototype.open;
-  XhrCtor.prototype.open = function(method, url){
-    try { if (String(url||'').indexOf('/toc/variant') >= 0) this.__xhsSkuUrl = String(url); } catch(e){}
-    try { watch(this); } catch(e){}
-    return Open.apply(this, arguments);
-  };
-  var NativeFetch = window.fetch;
-  if (typeof NativeFetch === 'function') {
-    window.fetch = function(input, init){
-      var p = NativeFetch.apply(this, arguments);
-      try {
-        var u = String((input && input.url) || input || '');
-        if (u.indexOf('/toc/variant') >= 0) {
-          p.then(function(r){ return r.clone().text().then(send); }).catch(function(){});
-        }
-      } catch(e){}
-      return p;
-    };
-  }
-})();`;
-      (doc.head || doc.documentElement).appendChild(script);
-    } catch (_) {
-    }
+    const api = ROOT.chrome;
+    if (!api || !api.runtime || typeof api.runtime.sendMessage !== "function") return;
+    api.runtime.sendMessage({ type: LISTING_INSTALL_SKU_HOOK_MESSAGE }, (res) => {
+      if (res && res.ok) doc.documentElement.setAttribute(SKU_HOOK_ATTR, "1");
+    });
   }
   function onSkuMessage(event) {
     const data = event && event.data;
