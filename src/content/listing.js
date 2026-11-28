@@ -863,7 +863,7 @@ async function fillPriceTable() {
     const nums = lines.filter(t => /^\d+$/.test(t));
     // 数字里混着行号（index+1），优先按采集到的规格值匹配，再排除行号。
     const size = nums.find(t => sizeValues.has(t))
-      || nums.find(t => Number(t) !== index + 1)
+      || nums.find(t => Number(t) > rows.length)
       || '';
     return { color: lastColor, size };
   };

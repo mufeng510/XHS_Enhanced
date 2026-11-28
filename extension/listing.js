@@ -1124,7 +1124,7 @@
       const color = lines.find((t) => colorNames.includes(t));
       if (color) lastColor = color;
       const nums = lines.filter((t) => /^\d+$/.test(t));
-      const size = nums.find((t) => sizeValues.has(t)) || nums.find((t) => Number(t) !== index + 1) || "";
+      const size = nums.find((t) => sizeValues.has(t)) || nums.find((t) => Number(t) > rows.length) || "";
       return { color: lastColor, size };
     };
     for (let pass = 0; pass < 2; pass += 1) {
