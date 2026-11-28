@@ -50,6 +50,17 @@ test('extractVariantPriceMap collects per-combination prices', () => {
   assert.equal(Object.keys(api.extractVariantPriceMap('not json')).length, 0);
 });
 
+test('extractVariantPriceMap reads real template_data combinations and dealPrice', () => {
+  const api = load();
+  const body = JSON.stringify({ data: { template_data: [
+    { contentE1: { variants: [{ value: '橙色-南瓜卫裤' }, { value: '73' }] }, headerV4: { dealPrice: '29.9', priceText: '39.9' } },
+    { contentE1: { variants: [{ value: '橙色-南瓜卫裤' }, { value: '80' }] }, headerV4: { dealPrice: '34.9', priceText: '44.9' } }
+  ] } });
+  const map = api.extractVariantPriceMap(body);
+  assert.equal(map['73|橙色-南瓜卫裤'], '29.9');
+  assert.equal(map['80|橙色-南瓜卫裤'], '34.9');
+});
+
 test('resolveSkuColorName drops the second spec dimension from the selected label', () => {
   const api = load();
   const chips = ['橙色-南瓜卫裤', '花灰色-南瓜卫裤', '深炭灰-南瓜卫裤', '73', '80'];

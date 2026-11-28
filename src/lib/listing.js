@@ -128,7 +128,7 @@ export function extractSkuPrices(body) {
 // 从 /toc/variant 响应里抽「每个最细规格组合」的价格。结构随页面版本变化，
 // 这里容忍地遍历所有对象：同时含价格字段和规格值字段的节点就是一条 SKU。
 // 返回的 key 用规格值拼接（排序后），调用方按组合行里的规格值查表。
-const PRICE_KEYS = ['price', 'salePrice', 'finalPrice', 'promoPrice', 'priceText', 'salePriceText', 'minPrice'];
+const PRICE_KEYS = ['dealPrice', 'price', 'salePrice', 'finalPrice', 'promoPrice', 'priceText', 'salePriceText', 'minPrice'];
 const SPEC_VALUE_KEYS = ['value', 'specValue', 'text', 'name', 'title'];
 
 function specValuesOf(node) {
@@ -161,14 +161,31 @@ export function extractVariantPriceMap(body) {
   let data;
   try { data = JSON.parse(String(body || '')); } catch (_) { return {}; }
   const map = {};
+  // 真机结构：template_data[] 每一项 = 一个最细组合；
+  // contentE1.variants[].value 是各维规格值，headerV4.dealPrice 是到手价。
+  const templates = data && data.data && data.data.template_data;
+  if (Array.isArray(templates)) {
+    for (const item of templates) {
+      const variants = item && item.contentE1 && item.contentE1.variants;
+      const values = Array.isArray(variants)
+        ? variants.map(v => normalizeSpace(v && v.value)).filter(Boolean) : [];
+      const header = item && item.headerV4;
+      const price = normalizeSpace(header && header.dealPrice)
+        || normalizeSpace(header && header.priceText);
+      if (!values.length || !price) continue;
+      const sorted = values.slice().sort().join('|');
+      map[sorted] = price;
+      map[values.join('|')] = price;
+      for (const value of values) if (!map[value]) map[value] = price;
+    }
+  }
+  if (Object.keys(map).length) return map;
+  // 结构变化时容忍遍历：同时含价格和规格值的节点记一条 SKU。
   const walk = node => {
     if (!node || typeof node !== 'object') return;
-    if (Array.isArray(node)) {
-      for (const item of node) walk(item);
-      return;
-    }
+    if (Array.isArray(node)) { for (const item of node) walk(item); return; }
     let price = null;
-    for (const key of PRICE_KEYS) {
+    for (const key of PRICE_KEYS.concat(['dealPrice'])) {
       if (Object.prototype.hasOwnProperty.call(node, key)) {
         price = findPriceDeep(node[key], 0);
         if (price) break;

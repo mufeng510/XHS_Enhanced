@@ -2073,7 +2073,7 @@
     if (!Array.isArray(templates)) return [];
     return templates.map((item) => findPriceDeep(item));
   }
-  var PRICE_KEYS = ["price", "salePrice", "finalPrice", "promoPrice", "priceText", "salePriceText", "minPrice"];
+  var PRICE_KEYS = ["dealPrice", "price", "salePrice", "finalPrice", "promoPrice", "priceText", "salePriceText", "minPrice"];
   var SPEC_VALUE_KEYS = ["value", "specValue", "text", "name", "title"];
   function specValuesOf(node) {
     const values = [];
@@ -2107,6 +2107,21 @@
       return {};
     }
     const map = {};
+    const templates = data && data.data && data.data.template_data;
+    if (Array.isArray(templates)) {
+      for (const item of templates) {
+        const variants = item && item.contentE1 && item.contentE1.variants;
+        const values = Array.isArray(variants) ? variants.map((v) => normalizeSpace(v && v.value)).filter(Boolean) : [];
+        const header = item && item.headerV4;
+        const price = normalizeSpace(header && header.dealPrice) || normalizeSpace(header && header.priceText);
+        if (!values.length || !price) continue;
+        const sorted = values.slice().sort().join("|");
+        map[sorted] = price;
+        map[values.join("|")] = price;
+        for (const value of values) if (!map[value]) map[value] = price;
+      }
+    }
+    if (Object.keys(map).length) return map;
     const walk = (node) => {
       if (!node || typeof node !== "object") return;
       if (Array.isArray(node)) {
@@ -2114,7 +2129,7 @@
         return;
       }
       let price = null;
-      for (const key of PRICE_KEYS) {
+      for (const key of PRICE_KEYS.concat(["dealPrice"])) {
         if (Object.prototype.hasOwnProperty.call(node, key)) {
           price = findPriceDeep(node[key], 0);
           if (price) break;
