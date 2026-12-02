@@ -2099,6 +2099,9 @@
     }
     return Array.from(new Set(values));
   }
+  function shortSpecValue(value) {
+    return String(value == null ? "" : value).replace(/[【\[(（][^】\])）]*[】\])）]/g, "").replace(/\s+/g, " ").trim();
+  }
   function extractVariantPriceMap(body) {
     let data;
     try {
@@ -2112,13 +2115,21 @@
       for (const item of templates) {
         const variants = item && item.contentE1 && item.contentE1.variants;
         const values = Array.isArray(variants) ? variants.map((v) => normalizeSpace(v && v.value)).filter(Boolean) : [];
+        const shorts = values.map(shortSpecValue);
         const header = item && item.headerV4;
         const price = normalizeSpace(header && header.priceText) || normalizeSpace(header && header.price) || normalizeSpace(header && header.dealPrice);
         if (!values.length || !price) continue;
-        const sorted = values.slice().sort().join("|");
-        map[sorted] = price;
-        map[values.join("|")] = price;
-        for (const value of values) if (!map[value]) map[value] = price;
+        const put = (key, val) => {
+          if (key && !map[key]) map[key] = val;
+        };
+        put(values.slice().sort().join("|"), price);
+        put(values.join("|"), price);
+        put(shorts.slice().sort().join("|"), price);
+        put(shorts.join("|"), price);
+        for (let i = 0; i < values.length; i += 1) {
+          put(values[i], price);
+          put(shorts[i], price);
+        }
       }
     }
     if (Object.keys(map).length) return map;

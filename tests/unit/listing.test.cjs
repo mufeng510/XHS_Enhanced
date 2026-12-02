@@ -61,6 +61,18 @@ test('extractVariantPriceMap reads real template_data combinations and dealPrice
   assert.equal(map['80|橙色-南瓜卫裤'], '44.9');
 });
 
+test('extractVariantPriceMap indexes short spec values without bracket notes', () => {
+  const api = load();
+  const body = JSON.stringify({ data: { template_data: [
+    { contentE1: { variants: [
+      { value: '橙色-南瓜卫衣' }, { value: '73【建议60-70cm】' }
+    ] }, headerV4: { priceText: '50' } }
+  ] } });
+  const map = api.extractVariantPriceMap(body);
+  assert.equal(map['73【建议60-70cm】|橙色-南瓜卫衣'], '50');
+  assert.equal(map['73|橙色-南瓜卫衣'], '50');
+});
+
 test('resolveSkuColorName drops the second spec dimension from the selected label', () => {
   const api = load();
   const chips = ['橙色-南瓜卫裤', '花灰色-南瓜卫裤', '深炭灰-南瓜卫裤', '73', '80'];

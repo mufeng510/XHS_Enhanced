@@ -12,7 +12,7 @@ import {
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
   FOLDER_NAME_MAX,
-  buildFolderName, buildTestFolderName, nextStep, isListingPayload
+  buildFolderName, buildTestFolderName, shortSpecValue, nextStep, isListingPayload
 } from '../lib/listing.js';
 
 const ROOT = getRootSafe();
@@ -849,7 +849,11 @@ async function fillPriceTable() {
   const sizeValues = new Set();
   for (const group of payload.specs || []) {
     if (/颜色|color/i.test(group.name || '')) continue;
-    for (const value of group.values || []) sizeValues.add(String(value));
+    for (const value of group.values || []) {
+      sizeValues.add(String(value));
+      const short = shortSpecValue(value);
+      if (short) sizeValues.add(short);
+    }
   }
   const colorNames = (payload.skus || []).map(s => String(s.name || '')).filter(Boolean);
   // 第一行是第一个颜色 × 第一个尺码；若单元格文字解析失败也用它兜底，
@@ -875,8 +879,9 @@ async function fillPriceTable() {
     const color = lines.find(t => colorNames.includes(t));
     if (color) lastColor = color;
     const nums = lines.filter(t => /^\d+$/.test(t));
-    // 数字里混着行号（index+1），优先按采集到的规格值匹配，再排除行号。
-    const size = nums.find(t => sizeValues.has(t))
+    // 数字里混着行号（index+1），优先按采集到的规格值（完整值或去掉括号
+    // 说明的短值）匹配，再排除行号。
+    const size = lines.find(t => sizeValues.has(t))
       || nums.find(t => Number(t) > rowCount)
       || (index === 0 ? firstSize : '');
     return { color: lastColor, size };

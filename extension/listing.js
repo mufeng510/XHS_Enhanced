@@ -374,6 +374,9 @@
     const base = sanitizeFileName(title || "", "商品", FOLDER_NAME_MAX);
     return Array.from(base).slice(0, Math.max(1, FOLDER_NAME_MAX - suffix.length)).join("") + suffix;
   }
+  function shortSpecValue(value) {
+    return String(value == null ? "" : value).replace(/[【\[(（][^】\])）]*[】\])）]/g, "").replace(/\s+/g, " ").trim();
+  }
   function isListingPayload(value) {
     if (!value || typeof value !== "object") return false;
     return Array.isArray(value.images) === false && Boolean(value.images && Array.isArray(value.images.main) && Array.isArray(value.images.detail)) && Array.isArray(value.skus) && typeof value.title === "string";
@@ -1118,7 +1121,11 @@
     const sizeValues = /* @__PURE__ */ new Set();
     for (const group of payload.specs || []) {
       if (/颜色|color/i.test(group.name || "")) continue;
-      for (const value of group.values || []) sizeValues.add(String(value));
+      for (const value of group.values || []) {
+        sizeValues.add(String(value));
+        const short = shortSpecValue(value);
+        if (short) sizeValues.add(short);
+      }
     }
     const colorNames = (payload.skus || []).map((s) => String(s.name || "")).filter(Boolean);
     let lastColor = colorNames[0] || "";
@@ -1142,7 +1149,7 @@
       const color = lines.find((t) => colorNames.includes(t));
       if (color) lastColor = color;
       const nums = lines.filter((t) => /^\d+$/.test(t));
-      const size = nums.find((t) => sizeValues.has(t)) || nums.find((t) => Number(t) > rowCount) || (index === 0 ? firstSize : "");
+      const size = lines.find((t) => sizeValues.has(t)) || nums.find((t) => Number(t) > rowCount) || (index === 0 ? firstSize : "");
       return { color: lastColor, size };
     };
     for (let pass = 0; pass < 3; pass += 1) {
