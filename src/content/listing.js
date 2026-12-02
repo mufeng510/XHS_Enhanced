@@ -201,13 +201,15 @@ function clickElement(el) {
 
 // 千帆部分控件只认可信鼠标事件：进入图片文件夹、搜索下拉的 .d-checkbox-main。
 // 交后台用 chrome.debugger 的 Input.dispatchMouseEvent 点，失败再退回普通 click。
-async function sendTrustedInput(els, hover) {
+async function sendTrustedInput(els, hover, scroll = true) {
   const list = Array.isArray(els) ? els.filter(Boolean) : [els].filter(Boolean);
   if (!list.length) return false;
   const points = [];
   for (const el of list) {
-    try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (_) { /* ignore */ }
-    await delay(120); // 等滚动落定再取坐标，否则点偏
+    if (scroll) {
+      try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (_) { /* ignore */ }
+      await delay(120); // 等滚动落定再取坐标，否则点偏
+    }
     const rect = el.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
       points.push({
@@ -230,8 +232,8 @@ async function sendTrustedInput(els, hover) {
   }
 }
 
-function trustedClicks(els) {
-  return sendTrustedInput(els, false);
+function trustedClicks(els, scroll = true) {
+  return sendTrustedInput(els, false, scroll);
 }
 
 function trustedHover(els) {
@@ -706,9 +708,17 @@ async function deleteAllDetailImages() {
       break;
     }
     const before = cards.length;
-    clickElement(remove);
-    await waitFor(() => all('.upload-trigger', field).filter(card => card.querySelector('img')).length < before,
-      10000, 200);
+    // 删除项只认可信点击；合成 .click() 在千帆不生效（真实复现：hover 后
+    // 控件出现但点了没反应，默认图一直留在表单里）。
+    // 不滚动，否则 hover 触发的 popover 会因 mouseleave 消失。
+    const clicked = await trustedClicks([remove], false);
+    if (!clicked) clickElement(remove);
+    const removed = await waitFor(() => all('.upload-trigger', field).filter(card => card.querySelector('img')).length < before,
+      6000, 200);
+    if (!removed) {
+      appendLog('详情图删除未生效，停止删除');
+      break;
+    }
   }
 }
 

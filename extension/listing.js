@@ -549,16 +549,18 @@
       return false;
     }
   }
-  async function sendTrustedInput(els, hover) {
+  async function sendTrustedInput(els, hover, scroll = true) {
     const list = Array.isArray(els) ? els.filter(Boolean) : [els].filter(Boolean);
     if (!list.length) return false;
     const points = [];
     for (const el of list) {
-      try {
-        el.scrollIntoView({ block: "center", inline: "center" });
-      } catch (_) {
+      if (scroll) {
+        try {
+          el.scrollIntoView({ block: "center", inline: "center" });
+        } catch (_) {
+        }
+        await delay(120);
       }
-      await delay(120);
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         points.push({
@@ -580,8 +582,8 @@
       return false;
     }
   }
-  function trustedClicks(els) {
-    return sendTrustedInput(els, false);
+  function trustedClicks(els, scroll = true) {
+    return sendTrustedInput(els, false, scroll);
   }
   function trustedHover(els) {
     return sendTrustedInput(els, true);
@@ -1004,12 +1006,17 @@
         break;
       }
       const before = cards.length;
-      clickElement(remove);
-      await waitFor(
+      const clicked = await trustedClicks([remove], false);
+      if (!clicked) clickElement(remove);
+      const removed = await waitFor(
         () => all(".upload-trigger", field).filter((card) => card.querySelector("img")).length < before,
-        1e4,
+        6e3,
         200
       );
+      if (!removed) {
+        appendLog("详情图删除未生效，停止删除");
+        break;
+      }
     }
   }
   async function stepDetail() {
