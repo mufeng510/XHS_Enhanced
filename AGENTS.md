@@ -5,7 +5,7 @@
 ## 结构
 
 - `extension/`：扩展本体（manifest.json、构建产物 content.js/options.js/background.js、options.html/css、rules.json、icons/）。**构建产物提交进仓库**，`chrome://extensions → 加载已解压的扩展` 直接选 `extension/` 即可。
-- `src/`：ES modules 源码（`lib/pure.js` 纯函数、`lib/settings.js` 存储、`lib/remote.js` 后台代理、`lib/library.js` 内容库 API、`lib/cover.js` 封面管线、`lib/initial-state.js` __INITIAL_STATE__ 解析、`content/index.js` 内容脚本、`options/options.js` 选项页、`background/index.js` 后台 SW）。
+- `src/`：ES modules 源码（`lib/pure.js` 纯函数、`lib/settings.js` 存储、`lib/remote.js` 后台代理、`lib/cover.js` 封面管线、`lib/initial-state.js` __INITIAL_STATE__ 解析、`content/index.js` 内容脚本、`options/options.js` 选项页、`background/index.js` 后台 SW）。
 - `tests/unit/`：node:test + vm 直接加载 `extension/content.js` / `extension/background.js`（不用 src，避免双份真相）；chrome.* API 全部 mock。
 - `tests/browser/`：harness.html 在页面主世界注入 bundle + harness.js 断言（fixture 用 iframe 从 `tests/fixtures/` 取）。注意：**主世界 ≠ isolated world**（content script 摸不到页面 `window.__INITIAL_STATE__`），harness 里用 `api.setTestInitialState()` 注入态对象，真实页面路径走 `parseInitialStateFromScriptText`（已有单测）。
 - `scripts/build.cjs`：esbuild IIFE 打包，无 minify（可读性优先）；`npm run check` 会先 build 再跑 `static-check.cjs`（manifest/权限/bundle 标记/forbidden pattern/_metadata 缺失断言）。
@@ -51,7 +51,7 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - **生命周期**：`flush()` 里 `syncGoodsPanel(route)` 按路由创建/销毁（SPA 回退会移除面板）；面板内自带 MutationObserver（1.2s 去抖）跟随懒加载自动重扫，另有 800ms 首扫；Destroy 时断开 observer 并移除面板。
 - **标题行图标（2026-11-24）**：标题行右端 `.xhs-enhanced-goods-header-actions` 内两个小图标按钮——`#xhs-enhanced-goods-scan`（`↻` 重新扫描）与 `#xhs-enhanced-goods-collapse`（展开 `−` / 收起 `＋`，带 `aria-expanded`/`aria-label`）。都带 `stopPropagation`，否则点图标会同时触发标题行的 click 折叠。手动「扫描图片」原是占满一行的次要按钮，但进面板 800ms 自动扫描 + DOM observer（childList 与 src/srcset，1.2s 去抖）+ 修饰图开关重扫已覆盖常规场景，按钮唯一差别是 `rescan(false)` 显示「扫描完成：N 张」回执（计数行本就实时显示结果）——故弱化为标题行图标，下载主按钮独占一行；收起态隐藏 scan 图标。static-check 仍要求 bundle 含 `xhs-enhanced-goods-scan` 标记，id 勿删。`src/content/goods.js` 模块级 `panelCollapsed` 控制：收起时给面板加 `.xhs-enhanced-goods-collapsed`，CSS 隐藏 `.xhs-enhanced-goods-body`（所有控件包在此容器内）、面板缩为单行（`width:auto;padding:6px 10px`）。收起态在 SPA 路由往返（面板销毁重建）后保留，**整页刷新后重置**（未持久化到 storage，无需时不要加复杂度）。harness `goodsDetailDownload` 覆盖折叠/展开、计算样式 `display:none`、`aria-expanded` 与路由往返后状态保留。
 - **命名调整（2026-11-24）**：SKU 图序号改为全局顺序编号（`SKU_<规格名>_01`、`_02`…，按 SKU 在列表中的次序递增，与主图一致），不再按规格名各自从 01 重编（一个 SKU 只有一张图，旧做法会产生多个 `_01`）；实现在 `startPacking` 复用 `sectionSeq.sku` 全局计数，info.txt 的「SKU 规格：名称 → 文件」对照随之更新。zip 文件名由 `小红书商品高清图_<id>_<stamp>_<N>张.zip` 改为 **`<商品标题>-<时间戳>.zip`**（如 `原创设计小羊玩偶-20261124_1530.zip`），`buildGoodsZipFileName(now, title, partIndex, partTotal)` 走 `sanitizeFileName(title, '商品', 60)` 清洗，分卷仍追加 `_partK`；goodsId 与张数不再进文件名。单测与 harness 断言同步更新。
-- 与笔记功能互不干扰：goods-detail 路由 `isTargetRoute()` 为 false，笔记高亮/批量/入库全部不运行；面板样式复用 content.js 注入的全局 style。
+- 与笔记功能互不干扰：goods-detail 路由 `isTargetRoute()` 为 false，笔记高亮/批量全部不运行；面板样式复用 content.js 注入的全局 style。
 - 单测 `tests/unit/goods.test.cjs`（vm 加载 content.js 的 test seam 纯函数）；harness 增加 `goodsDetailDownload` 用例（面板渲染/扫描过滤/修饰图开关/下载完成/离开路由移除）。
 - **已知边界**：分区识别只依赖少量字面量类名，真实页面（2026-11-17）实测有效；其余布局变体未覆盖。img/qimg.xiaohongshu.com 若校验 Referer 仍可能 403（DNR 未扩展到这两个主机，约束：static-check 断言恰好两条规则）。
 
@@ -88,14 +88,18 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - 单测 `tests/unit/zip.test.cjs` + `note-detail.test.cjs`；harness 增加 `batchSelectionAndDownload` / `batchScopeModeAndInnerImages` 两个用例块。
 - **`fetchBytes` 硬编码 `responseType:'arraybuffer'`**：取 HTML 必须用 `fetchText`（`remote.js` 新增）或传 URL 精确命中 mock 的库 JSON。
 
+## 已移除的功能
+
+- **保存入库 / 内容库（XHS_ALL_IN_ONE）**：卡片“保存入库”、笔记详情“保存到内容库”、“本页全部入库”、内容库连接设置卡全部移除；`src/lib/library.js`、`remote.fetchJson`、`pure.parseTokenExp/buildCrawlPayload`、`settings` 中 `xhs-enhanced:library-*` 键与读写 API 删除；`optional_host_permissions` 与对应 `chrome.permissions` 申请移除。`settings` 启动时会清除残留的 `xhs-enhanced:library-*` 键（含旧凭据）。静态检查断言不再出现这些标记。**archive/ 遗留油猴脚本不受影响、不维护。** v2.8.0 起。
+
 ## 架构要点 / 坑
 
-- **特权网络通道**：content script 页面 fetch 会被内容库服务器 CORS 拦截 → 所有跨域请求走 `src/background/index.js`（host_permissions 静态涵盖 `*.xhscdn.com`、`*.xiaohongshu.com`；内容库服务器地址 = optional_host_permissions，运行时由选项页按来源、用户手势授权）。后台静态门仅放行 `*.xhscdn.com` 与 `ci.xiaohongshu.com`（另含仅 GET/HEAD 的 `img.xiaohongshu.com`、`qimg.xiaohongshu.com` 商品图 CDN，2026-11-14 为商品图功能加入）。
+- **特权网络通道**：content script 页面跨域 fetch 会被 CDN CORS/防盗链拦截 → 所有跨域请求走 `src/background/index.js`（host_permissions 静态涵盖 `*.xhscdn.com`、`*.xiaohongshu.com`）。后台静态门仅放行 `*.xhscdn.com` 与 `ci.xiaohongshu.com`（另含仅 GET/HEAD 的 `img.xiaohongshu.com`、`qimg.xiaohongshu.com` 商品图 CDN，2026-11-14 为商品图功能加入），其余仅放行已授予的来源；无 optional_host_permissions。
 - **Referer**：CDN 要 Referer，但 fetch 无法设置（被拒/被丢）→ 用 `declarativeNetRequest` 规则（`rules.json`）为这两个域名注入 `Referer: https://www.xiaohongshu.com/`。**该规则对全浏览器生效**（仅这两个主机、仅改 referer），文案必须如实说明（store/permissions.md 已说明）。当前用 `declarativeNetRequestWithHostAccess` 避免安装警告。已实测 SW fetch 会被 DNR 改写（含 WithHostAccess）。
 - **__INITIAL_STATE__**：isolated world 不可见，从内联 `<script>` 文本 JSON.parse（balanced scan，`undefined`→null 降级），失败回退脚本文本正则。
 - **chrome.storage 跨上下文**：content script 启动时 `ready` 一次性 hydrate 出同步缓存；`chrome.storage.onChanged` 实时合并（选项页写入后所有已打开页面即时生效）。content script 还有一层 `subscribePreferenceChanges`：THRESHOLD/FOCUS 键变化时直接 `scan()` 重渲染（实测：选项页改阈值、所有已打开页面立即重算高亮/虚化）。
 - **阈值/只显示热门**：存在 `chrome.storage.local`（THRESHOLD_KEY / FOCUS_KEY），options 页可见可写，页面没有阈值浮层；按钮只剩 `⚙ 设置`（`xhs-enhanced-settings`）打开 options 页。legacy localStorage 旧键首启自动迁移。
-- **options 页偏好即时保存（2026-11-17 修复）**：增强设置（阈值）与批量下载（组织方式）两个卡片的控件 `change` 事件直接落盘（`#popular-threshold`/`#batch-layout-*`），不再依赖“内容库连接”卡里的“保存设置”按钮——此前没有 change 监听器，切换后不落盘、下次打开页面回到默认值，且 hint 文案说了“立即生效”却做不持久化，用户报告“改了设置又变回默认”。两卡现在各自有 `.status` 即时回执；内容库“保存设置”按钮写同样的键（幂等）。
+- **options 页偏好即时保存（2026-11-17 修复）**：增强设置（阈值）与批量下载（组织方式）两个卡片的控件 `change` 事件直接落盘（`#popular-threshold`/`#batch-layout-*`），此前没有 change 监听器，切换后不落盘、下次打开页面回到默认值，且 hint 文案说了“立即生效”却做不持久化，用户报告“改了设置又变回默认”。两卡现在各自有 `.status` 即时回执。
 - **SPA 路由**：isolated world 无法 hook 页面 `history.pushState`；依赖（a）MutationObserver 内容根、（b）flush() 里 `location.href` 对比、（c）popstate/hashchange/visibilitychange。增删/替换 DOM 后必须 schedule 才检测。
 - **后台标签页的 rAF 被暂停**：headless/隐藏 tab 中 rAF 不触发，flush 永远等不到回调 → `schedule()` 对 `visibilityState === 'hidden'` 额外挂 `setTimeout(run, 150)` 兜底（visible tab 保持纯 rAF，harness 的 mock-rAF 计数不变）。
 - **harness 的 navigate()**：在 `sandbox`（内容根）内 append+remove 一个 marker span 来模拟 SPA 导航；append 到 body 会落在 observer 根之外，永远不会触发 flush。chrome.storage mock 里带 `onChanged`（含 `removeListener`），content script 的 `subscribePreferenceChanges` 靠它做即时重渲染断言。

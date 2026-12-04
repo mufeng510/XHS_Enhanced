@@ -51,8 +51,7 @@ assert(manifest.version === packageVersion, `version mismatch: manifest ${manife
 const hostPermissions = manifest.host_permissions || [];
 assert(hostPermissions.includes('https://*.xhscdn.com/*'), 'CDN host permission required');
 assert(hostPermissions.includes('https://*.xiaohongshu.com/*'), 'image CDN host permission required');
-const optionalHosts = manifest.optional_host_permissions || [];
-assert.deepEqual(optionalHosts, ['http://*/*', 'https://*/*'], 'optional host permissions only for the user-configured library server');
+assert(!manifest.optional_host_permissions || manifest.optional_host_permissions.length === 0, 'no optional host permissions: nothing needs runtime-granted origins');
 for (const icon of Object.values(manifest.icons || {})) {
   assert(exists(path.join('extension', icon)), `missing icon: ${icon}`);
 }
@@ -82,8 +81,7 @@ const content = read('extension/content.js');
 for (const required of [
   'xhs-enhanced-jump-next', 'xhs-enhanced-jump-prev', 'xhs-enhanced-focus-toggle',
   'xhs-enhanced-card--dimmed', 'xhs-enhanced-jump-status', 'xhs-enhanced-copy-status',
-  'xhs-enhanced-library-page', 'xhs-enhanced-library-batch', 'xhs-enhanced-settings',
-  'xhs-enhanced-save-library', 'xhs-enhanced-card--popular', 'xhs-enhanced-like--popular',
+  'xhs-enhanced-settings', 'xhs-enhanced-card--popular', 'xhs-enhanced-like--popular',
   'xhs-enhanced-goods-panel', 'xhs-enhanced-goods-scan', 'xhs-enhanced-goods-download',
   'xhs-enhanced-goods-format', 'xhs-enhanced-goods-count', 'xhs-enhanced-goods-status',
   'xhs-enhanced-goods-compress-main', 'xhs-enhanced-goods-sku', 'xhs-enhanced-goods-auto-list'
@@ -123,12 +121,10 @@ for (const rel of ['extension/content.js', 'extension/listing.js', 'extension/op
 const optionsHtml = read('extension/options.html');
 assert(optionsHtml.includes('options.js'), 'options.html must load options.js');
 assert(optionsHtml.includes('options.css'), 'options.html must load options.css');
-assert(optionsHtml.includes('id="library-base-url"'), 'options page must expose the server address field');
 assert(optionsHtml.includes('id="popular-threshold"'), 'options page must expose the popularity-threshold field');
+assert(!optionsHtml.includes('内容库'), 'options page must not reference the removed content library');
 const optionsJs = read('extension/options.js');
-for (const required of ['chrome.permissions.request', 'library-test', 'library-save', 'clearLibrarySettings']) {
-  assert(optionsJs.includes(required), `options.js missing: ${required}`);
-}
+assert(!optionsJs.includes('chrome.permissions'), 'options page must not request runtime permissions');
 
 // --- icons --------------------------------------------------------------------
 for (const size of [16, 32, 48, 128]) {

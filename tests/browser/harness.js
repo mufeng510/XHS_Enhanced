@@ -80,7 +80,6 @@
     assert(dualActions.querySelectorAll('.xhs-enhanced-copy-link').length === 1, 'search dual-anchor card has exactly one copy-link button');
     assert(dualActions.querySelectorAll('.xhs-enhanced-copy-cover').length === 1, 'search dual-anchor card has exactly one copy-cover button');
     assert(dualActions.querySelectorAll('.xhs-enhanced-download-cover').length === 1, 'search dual-anchor card has exactly one download-cover button');
-    assert(dualActions.querySelectorAll('.xhs-enhanced-save-library').length === 1, 'search dual-anchor card has exactly one save-library button');
     assert(dualActions.querySelector('.xhs-enhanced-download-cover').textContent === '下载封面', 'search dual-anchor card download-cover button label');
   }
 
@@ -99,7 +98,6 @@
       assert(container.querySelector('.xhs-enhanced-copy-link').textContent === '复制链接', `profile card copy-link button label: ${name}`);
       assert(container.querySelector('.xhs-enhanced-copy-cover').textContent === '复制封面', `profile card copy-cover button label: ${name}`);
       assert(container.querySelector('.xhs-enhanced-download-cover').textContent === '下载封面', `profile card download-cover button label: ${name}`);
-      assert(container.querySelector('.xhs-enhanced-save-library').textContent === '保存入库', `profile card save-library button label: ${name}`);
     }
     const searchCard = card('profile-100');
     const originalWriteText = navigator.clipboard && navigator.clipboard.writeText;
@@ -171,11 +169,28 @@
       if (stateScript && stateScript.remove) stateScript.remove();
     }
     api.setTestRoute('/search_result'); await checkpoint();
-    assert(Boolean(searchCard.querySelector('.xhs-enhanced-save-library')), 'search route keeps card actions with save-to-library button');
+    assert(Boolean(searchCard.querySelector('.xhs-enhanced-copy-link')), 'search route keeps card actions with copy-link button');
     api.setTestRoute('/explore/route-clean'); await checkpoint();
     assert(!searchCard.querySelector('.xhs-enhanced-card-actions'), 'leaving target route removes copy actions from existing cards');
     api.setTestRoute('/user/profile/abc'); await checkpoint();
     assert(Boolean(searchCard.querySelector('.xhs-enhanced-card-actions')), 'returning to profile route restores copy actions');
+  }
+
+
+  async function settingsEntry() {
+    api.setTestRoute('/user/profile/abc');
+    await useFixture('profile-source', '#profile-fixture');
+    api.scan(); await checkpoint();
+    const toggle = settingsButton();
+    assert(toggle && toggle.textContent === '⚙ 设置', 'settings button present on target route');
+    const optionsBefore = globalThis.__XHSE_OPEN_OPTIONS__ || 0;
+    toggle.click(); await checkpoint();
+    assert((globalThis.__XHSE_OPEN_OPTIONS__ || 0) === optionsBefore + 1, 'settings button opens the extension options page');
+    // No save-to-library UI remains.
+    assert(!document.querySelector('.xhs-enhanced-save-library'), 'no save-to-library card button');
+    assert(!document.getElementById('xhs-enhanced-library-page'), 'no floating library save button');
+    assert(!document.getElementById('xhs-enhanced-library-batch'), 'no batch library button');
+    api.setTestRoute('/search_result'); await checkpoint();
   }
 
   async function popularThresholdConfiguration() {
@@ -195,113 +210,6 @@
     await checkpoint();
     assert(api.getThreshold() === 100 && popular(card('101')), 'reset back to 100 restores the strict boundary');
     api.setThreshold('100');
-  }
-
-  async function librarySync() {
-    api.setTestRoute('/user/profile/abc');
-    // The chrome.storage.local mock was seeded in harness.html with the four
-    // library keys; __XHSE_LAST_CALLS__ captures every background request.
-    const calls = () => globalThis.__XHSE_LAST_CALLS__ || [];
-    const crawlOf = () => calls().find(options => options.url === 'http://127.0.0.1:8000/api/xhs/crawl/note-urls');
-    globalThis.__XHSE_LAST_CALLS__ = [];
-    globalThis.__XHSE_CRAWL_STATUS__ = 200;
-    globalThis.__XHSE_CRAWL_BODY__ = { saved_count: 1, result_count: 1, errors: [], items: [] };
-    try {
-      await useFixture('profile-source', '#profile-fixture');
-      api.scan(); await checkpoint();
-      // profile-100 resolves its token from the inline __INITIAL_STATE__ payload (its href has none).
-      const stateScript = document.createElement('script');
-      stateScript.textContent = 'window.__INITIAL_STATE__=' + JSON.stringify({
-        user: {
-          notes: [[{
-            id: 'p1',
-            noteCard: { noteId: 'p1', xsecToken: 'stateTokenP1=', type: 'video' },
-            index: 0, exposed: false, ssrRendered: true, xsecToken: 'stateTokenP1='
-          }]]
-        }
-      }) + ';';
-      stateScript.id = 'xhs-initial-state-test-payload';
-      sandbox.appendChild(stateScript);
-      globalThis.__XHSE_STATE_SCRIPT__ = stateScript;
-      const saveButton = card('profile-101').querySelector('.xhs-enhanced-save-library');
-      assert(saveButton && saveButton.textContent === '保存入库', 'profile card exposes save-to-library button');
-      saveButton.click();
-      await checkpoint(); await checkpoint();
-      const loginCall = calls().find(options => options.url.endsWith('/api/auth/login'));
-      assert(Boolean(loginCall) && JSON.parse(loginCall.data).username === 'tester', 'save flow logs in with stored credentials');
-      const crawlCall = crawlOf();
-      assert(Boolean(crawlCall), 'save flow posts to the crawl endpoint');
-      assert(crawlCall.headers.Authorization === 'Bearer at', 'crawl request carries bearer token');
-      const crawlBody = JSON.parse(crawlCall.data);
-      assert(crawlBody.account_id === 7 && crawlBody.save_to_library === true && crawlBody.fetch_comments === false, 'crawl payload matches the API contract');
-      assert(crawlBody.urls.length === 1 && crawlBody.urls[0] === 'https://www.xiaohongshu.com/explore/p2?xsec_token=hrefTokenP2&xsec_source=pc_feed', 'crawl payload carries the built share link');
-      const toast = document.getElementById('xhs-enhanced-copy-status');
-      assert(toast && toast.textContent === '已保存到内容库', 'save success toast');
-      assert(card('profile-101').querySelector('.xhs-enhanced-save-library').textContent === '已入库', 'save button flips to done state');
-
-      globalThis.__XHSE_CRAWL_STATUS__ = 200;
-      globalThis.__XHSE_CRAWL_BODY__ = { saved_count: 0, result_count: 0, errors: [{ url: 'u', error: 'XHS note detail crawl failed' }] };
-      globalThis.__XHSE_LAST_CALLS__ = [];
-      card('profile-100').querySelector('.xhs-enhanced-save-library').click();
-      await checkpoint(); await checkpoint();
-      assert(document.getElementById('xhs-enhanced-copy-status').textContent.indexOf('采集失败') === 0, 'crawl failure toast shows server error');
-
-      // Use the REAL location for the detail-page flow (clearTestRoute restores location routing).
-      api.clearTestRoute(); await checkpoint();
-      navigate('/explore/detail1?xsec_token=tok&xsec_source=pc_search'); await checkpoint();
-      const pageButton = document.getElementById('xhs-enhanced-library-page');
-      assert(pageButton && pageButton.textContent === '保存到内容库', 'detail route shows floating save button');
-      globalThis.__XHSE_CRAWL_STATUS__ = 200;
-      globalThis.__XHSE_CRAWL_BODY__ = { saved_count: 1, result_count: 1, errors: [] };
-      globalThis.__XHSE_LAST_CALLS__ = [];
-      pageButton.click();
-      await checkpoint(); await checkpoint();
-      const detailCall = crawlOf();
-      const detailBody = JSON.parse(detailCall.data);
-      assert(detailBody.urls.length === 1 && detailBody.urls[0] === location.origin + location.pathname + location.search, 'detail save submits the current page url');
-
-      navigate('/search_result'); await checkpoint();
-      assert(document.getElementById('xhs-enhanced-library-batch'), 'batch save button present on target route');
-      assert(!document.getElementById('xhs-enhanced-library-page'), 'detail save button removed on target route');
-
-      const batchA = makeCard('batcha0000000000000000a1', 101); batchA.querySelector('a').href = '/explore/batcha0000000000000000a1?xsec_token=ta&xsec_source=pc_feed';
-      const batchB = makeCard('batchb0000000000000000b2', 101); batchB.querySelector('a').href = '/search_result/batchb0000000000000000b2?xsec_token=tb&xsec_source=pc_search';
-      sandbox.replaceChildren(batchA, batchB);
-      await checkpoint();
-      globalThis.__XHSE_LAST_CALLS__ = [];
-      document.getElementById('xhs-enhanced-library-batch').click();
-      await checkpoint(); await checkpoint();
-      const batchBody = JSON.parse(crawlOf().data);
-      const expectedBatch = 'https://www.xiaohongshu.com/explore/batcha0000000000000000a1?xsec_token=ta&xsec_source=pc_feed|https://www.xiaohongshu.com/explore/batchb0000000000000000b2?xsec_token=tb&xsec_source=pc_feed';
-      assert(batchBody.urls.join('|') === expectedBatch, 'batch collects deduped share links from visible cards', batchBody.urls.join('|'));
-      assert(document.getElementById('xhs-enhanced-copy-status').textContent.indexOf('本页入库完成') === 0, 'batch summary toast');
-
-      // Home feed route gets the same card-level tools.
-      api.setTestRoute('/explore'); await checkpoint();
-      assert(document.getElementById('xhs-enhanced-library-batch'), 'batch save button present on home feed route');
-      assert(card('batcha0000000000000000a1').querySelector('.xhs-enhanced-save-library'), 'home feed route keeps card save actions');
-
-      // Search detail modal URL shows the floating save button.
-      api.clearTestRoute(); await checkpoint();
-      navigate('/search_result/det1?xsec_token=tok&xsec_source=pc_search'); await checkpoint();
-      assert(document.getElementById('xhs-enhanced-library-page'), 'search detail modal shows floating save button');
-
-      const toggle = settingsButton();
-      assert(toggle && toggle.textContent === '⚙ 设置', 'settings button present in place of the old library-toggle');
-      const optionsBefore = globalThis.__XHSE_OPEN_OPTIONS__ || 0;
-      toggle.click(); await checkpoint();
-      assert((globalThis.__XHSE_OPEN_OPTIONS__ || 0) === optionsBefore + 1, 'library settings button opens the extension options page');
-    } finally {
-      delete globalThis.__XHSE_CRAWL_STATUS__;
-      delete globalThis.__XHSE_CRAWL_BODY__;
-      if (globalThis.__XHSE_STATE_SCRIPT__ && globalThis.__XHSE_STATE_SCRIPT__.remove) { globalThis.__XHSE_STATE_SCRIPT__.remove(); delete globalThis.__XHSE_STATE_SCRIPT__; }
-      // The content library refresh token persists in chrome.storage (mocked); drop it like the old harness did.
-      for (const key of Object.keys(globalThis.__XHS_CHROME_STORE__ || {})) {
-        if (key === 'xhs-enhanced:library-refresh-token') delete globalThis.__XHS_CHROME_STORE__[key];
-      }
-      navigate('/search_result');
-      await checkpoint();
-    }
   }
 
   function navigate(url) {
@@ -1083,7 +991,7 @@
       await initialAndIdempotent();
       await profile();
       await popularThresholdConfiguration();
-      await librarySync();
+      await settingsEntry();
       await batchSelectionAndDownload();
       await batchScopeModeAndInnerImages();
       await batchLayoutFlatMode();

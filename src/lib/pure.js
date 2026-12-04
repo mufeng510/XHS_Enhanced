@@ -502,20 +502,3 @@ export function parseBaseUrl(value) {
   return { ok: true, value: text };
 }
 
-export function parseTokenExp(token) {
-  const parts = String(token || '').split('.');
-  if (parts.length !== 3 || !parts[1] || typeof globalThis.atob !== 'function') return 0;
-  try {
-    let payload = String(parts[1]).replace(/-/g, '+').replace(/_/g, '/');
-    while (payload.length % 4 !== 0) payload += '=';
-    const match = globalThis.atob(payload).match(/"exp"\s*:\s*(\d+)/);
-    return match ? Number(match[1]) || 0 : 0;
-  } catch (_) {
-    return 0;
-  }
-}
-
-export function buildCrawlPayload(accountId, urls) {
-  const list = (Array.isArray(urls) ? urls : []).filter(url => typeof url === 'string' && url);
-  return { account_id: Number(accountId) || 0, urls: list, save_to_library: true, fetch_comments: false };
-}

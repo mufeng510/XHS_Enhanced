@@ -242,4 +242,4 @@ const tab = await chrome.tabs.create({ url: withParam(item.link, 'xhs_enh_captur
 2. zip 内顶层是否需要 `封面/ ` 与 `内图/` 两级目录，还是一篇一个文件夹、封面混排（`01_封面.jpg`）？——设计默认：**一篇一文件夹、封面 `01_` 命名混排**。
 3. folder 模式是否本期一起做（M3），还是先只有 zip？
 4. `storage.session` 中 selection 恢复后是否提示「已恢复上次的 12 篇勾选」？——倾向静默恢复 + 批量栏上显示计数即可。
-5. 批量栏放底部居中 vs 右侧复用现有按钮列（顶部 88–316px 区域）？——设计倾向**底部居中**（不与 jump/settings/入库按钮堆叠）。
+5. 批量栏放底部居中 vs 右侧复用现有按钮列（顶部 88–316px 区域）？——设计倾向**底部居中**（不与 jump/settings 按钮堆叠）。

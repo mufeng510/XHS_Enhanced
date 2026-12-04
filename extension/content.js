@@ -443,42 +443,21 @@
     if (!text || !/^https?:\/\/\S+$/i.test(text)) return { ok: false, value: "" };
     return { ok: true, value: text };
   }
-  function parseTokenExp(token) {
-    const parts = String(token || "").split(".");
-    if (parts.length !== 3 || !parts[1] || typeof globalThis.atob !== "function") return 0;
-    try {
-      let payload = String(parts[1]).replace(/-/g, "+").replace(/_/g, "/");
-      while (payload.length % 4 !== 0) payload += "=";
-      const match = globalThis.atob(payload).match(/"exp"\s*:\s*(\d+)/);
-      return match ? Number(match[1]) || 0 : 0;
-    } catch (_) {
-      return 0;
-    }
-  }
-  function buildCrawlPayload(accountId, urls) {
-    const list = (Array.isArray(urls) ? urls : []).filter((url) => typeof url === "string" && url);
-    return { account_id: Number(accountId) || 0, urls: list, save_to_library: true, fetch_comments: false };
-  }
 
   // src/lib/settings.js
-  var LIBRARY_BASE_URL_KEY = "xhs-enhanced:library-base-url";
-  var LIBRARY_USERNAME_KEY = "xhs-enhanced:library-username";
-  var LIBRARY_ACCOUNT_ID_KEY = "xhs-enhanced:library-account-id";
-  var LIBRARY_PASSWORD_KEY = "xhs-enhanced:library-password";
-  var LIBRARY_REFRESH_KEY = "xhs-enhanced:library-refresh-token";
   var THRESHOLD_KEY = "xhs-enhanced:popular-threshold";
   var FOCUS_KEY = "xhs-enhanced:focus-popular";
   var BATCH_SCOPE_KEY = "xhs-enhanced:batch-scope";
   var BATCH_LAYOUT_KEY = "xhs-enhanced:batch-layout";
-  var LIBRARY_KEYS = Object.freeze([
-    LIBRARY_BASE_URL_KEY,
-    LIBRARY_USERNAME_KEY,
-    LIBRARY_ACCOUNT_ID_KEY,
-    LIBRARY_PASSWORD_KEY,
-    LIBRARY_REFRESH_KEY
-  ]);
   var PREF_KEYS = Object.freeze([THRESHOLD_KEY, FOCUS_KEY, BATCH_SCOPE_KEY, BATCH_LAYOUT_KEY]);
-  var STORAGE_KEYS = Object.freeze(LIBRARY_KEYS.concat(PREF_KEYS));
+  var STORAGE_KEYS = PREF_KEYS;
+  var LEGACY_LIBRARY_KEYS = Object.freeze([
+    "xhs-enhanced:library-base-url",
+    "xhs-enhanced:library-username",
+    "xhs-enhanced:library-account-id",
+    "xhs-enhanced:library-password",
+    "xhs-enhanced:library-refresh-token"
+  ]);
   function chromeStorage() {
     const chrome = getChrome();
     try {
@@ -487,14 +466,6 @@
     }
     return null;
   }
-  var libraryCache = {
-    baseUrl: "",
-    username: "",
-    accountId: 0,
-    password: "",
-    refreshToken: ""
-  };
-  var libraryHydrated = false;
   var thresholdCache = DEFAULT_THRESHOLD;
   var focusCache = false;
   var batchScopeCache = "all";
@@ -531,24 +502,26 @@
     } catch (_) {
     }
   }
-  function applyLibraryItems(items) {
-    const source = items || {};
-    libraryCache.baseUrl = String(source[LIBRARY_BASE_URL_KEY] || "");
-    libraryCache.username = String(source[LIBRARY_USERNAME_KEY] || "");
-    libraryCache.accountId = Number(source[LIBRARY_ACCOUNT_ID_KEY]) || 0;
-    if (!Number.isSafeInteger(libraryCache.accountId) || libraryCache.accountId < 0) libraryCache.accountId = 0;
-    libraryCache.password = String(source[LIBRARY_PASSWORD_KEY] || "");
-    libraryCache.refreshToken = String(source[LIBRARY_REFRESH_KEY] || "");
-  }
   function migrateLegacyLocalStorage() {
     const moved = [];
-    for (const key of [LIBRARY_BASE_URL_KEY, LIBRARY_USERNAME_KEY, LIBRARY_ACCOUNT_ID_KEY]) {
+    for (const key of PREF_KEYS) {
       const legacy = readLocal(key);
       if (legacy) {
         moved.push([key, legacy]);
       }
     }
     return moved;
+  }
+  function purgeLegacyLibraryKeys(store) {
+    if (store) {
+      try {
+        const result = store.remove(LEGACY_LIBRARY_KEYS.slice());
+        if (result && typeof result.catch === "function") result.catch(() => {
+        });
+      } catch (_) {
+      }
+    }
+    for (const key of LEGACY_LIBRARY_KEYS) removeLocal(key);
   }
   function subscribeToChanges() {
     const chrome = getChrome();
@@ -560,14 +533,7 @@
         for (const key of STORAGE_KEYS) {
           if (!Object.prototype.hasOwnProperty.call(changes, key)) continue;
           const value = changes[key] ? changes[key].newValue : void 0;
-          if (key === LIBRARY_BASE_URL_KEY) libraryCache.baseUrl = value == null ? "" : String(value);
-          else if (key === LIBRARY_USERNAME_KEY) libraryCache.username = value == null ? "" : String(value);
-          else if (key === LIBRARY_ACCOUNT_ID_KEY) {
-            libraryCache.accountId = Number(value) || 0;
-            if (!Number.isSafeInteger(libraryCache.accountId) || libraryCache.accountId < 0) libraryCache.accountId = 0;
-          } else if (key === LIBRARY_PASSWORD_KEY) libraryCache.password = value == null ? "" : String(value);
-          else if (key === LIBRARY_REFRESH_KEY) libraryCache.refreshToken = value == null ? "" : String(value);
-          else if (key === THRESHOLD_KEY) thresholdCache = parseThresholdSafe(value);
+          if (key === THRESHOLD_KEY) thresholdCache = parseThresholdSafe(value);
           else if (key === FOCUS_KEY) focusCache = value === true || value === "1";
           else if (key === BATCH_SCOPE_KEY) batchScopeCache = normalizeBatchScope(value);
           else if (key === BATCH_LAYOUT_KEY) batchLayoutCache = normalizeBatchLayout(value);
@@ -580,18 +546,11 @@
   async function hydrate() {
     const store = chromeStorage();
     if (!store) {
-      applyLibraryItems({
-        [LIBRARY_BASE_URL_KEY]: readLocal(LIBRARY_BASE_URL_KEY),
-        [LIBRARY_USERNAME_KEY]: readLocal(LIBRARY_USERNAME_KEY),
-        [LIBRARY_ACCOUNT_ID_KEY]: readLocal(LIBRARY_ACCOUNT_ID_KEY),
-        [LIBRARY_PASSWORD_KEY]: readLocal(LIBRARY_PASSWORD_KEY),
-        [LIBRARY_REFRESH_KEY]: readLocal(LIBRARY_REFRESH_KEY)
-      });
       thresholdCache = parseThresholdSafe(readLocal(THRESHOLD_KEY));
       focusCache = readLocal(FOCUS_KEY) === "1";
       batchScopeCache = normalizeBatchScope(readLocal(BATCH_SCOPE_KEY));
       batchLayoutCache = normalizeBatchLayout(readLocal(BATCH_LAYOUT_KEY));
-      libraryHydrated = true;
+      purgeLegacyLibraryKeys(null);
       return;
     }
     let items = {};
@@ -600,28 +559,20 @@
     } catch (_) {
       items = {};
     }
-    applyLibraryItems(items);
     thresholdCache = parseThresholdSafe(items[THRESHOLD_KEY]);
     focusCache = items[FOCUS_KEY] === true || items[FOCUS_KEY] === "1";
     batchScopeCache = normalizeBatchScope(items[BATCH_SCOPE_KEY]);
     batchLayoutCache = normalizeBatchLayout(items[BATCH_LAYOUT_KEY]);
     const legacy = migrateLegacyLocalStorage();
-    for (const key of PREF_KEYS) {
-      if (items[key] == null && readLocal(key)) legacy.push([key, readLocal(key)]);
-    }
     if (legacy.length) {
       const patch = {};
       for (const [key, value] of legacy) {
-        if (!items[key]) {
-          patch[key] = value;
-          if (key === LIBRARY_BASE_URL_KEY) libraryCache.baseUrl = value;
-          if (key === LIBRARY_USERNAME_KEY) libraryCache.username = value;
-          if (key === LIBRARY_ACCOUNT_ID_KEY) libraryCache.accountId = Number(value) || 0;
-          if (key === THRESHOLD_KEY) thresholdCache = parseThresholdSafe(value);
-          if (key === FOCUS_KEY) focusCache = value === "1";
-          if (key === BATCH_SCOPE_KEY) batchScopeCache = normalizeBatchScope(value);
-          if (key === BATCH_LAYOUT_KEY) batchLayoutCache = normalizeBatchLayout(value);
-        }
+        if (items[key]) continue;
+        patch[key] = value;
+        if (key === THRESHOLD_KEY) thresholdCache = parseThresholdSafe(value);
+        else if (key === FOCUS_KEY) focusCache = value === "1";
+        else if (key === BATCH_SCOPE_KEY) batchScopeCache = normalizeBatchScope(value);
+        else if (key === BATCH_LAYOUT_KEY) batchLayoutCache = normalizeBatchLayout(value);
       }
       if (Object.keys(patch).length) {
         let persisted = false;
@@ -637,12 +588,11 @@
         for (const [key] of legacy) removeLocal(key);
       }
     }
-    libraryHydrated = true;
+    purgeLegacyLibraryKeys(store);
   }
   var ready = hydrate().catch(() => {
-    libraryHydrated = true;
   });
-  function persistLibrary(patch) {
+  function persist(patch) {
     const store = chromeStorage();
     const entries = Object.entries(patch);
     if (store) {
@@ -660,53 +610,6 @@
       if (!writeLocal(key, value == null ? "" : String(value))) ok = false;
     }
     return ok;
-  }
-  function readLibraryConfig(storage) {
-    const localSource = storage === void 0 ? chromeStorage() ? null : getLocalStorage() : storage;
-    let baseUrl = libraryCache.baseUrl;
-    let username = libraryCache.username;
-    let accountId = libraryCache.accountId;
-    if (localSource) {
-      try {
-        baseUrl = String(localSource.getItem(LIBRARY_BASE_URL_KEY) || "");
-      } catch (_) {
-        baseUrl = "";
-      }
-      try {
-        username = String(localSource.getItem(LIBRARY_USERNAME_KEY) || "").trim();
-      } catch (_) {
-        username = "";
-      }
-      try {
-        accountId = Number(localSource.getItem(LIBRARY_ACCOUNT_ID_KEY) || 0) || 0;
-      } catch (_) {
-        accountId = 0;
-      }
-    } else if (chromeStorage()) {
-      username = normalizeSpace(username);
-    }
-    const parsedBase = parseBaseUrlSafe(baseUrl);
-    if (!Number.isSafeInteger(accountId) || accountId < 0) accountId = 0;
-    return {
-      baseUrl: parsedBase.ok ? parsedBase.value : "",
-      username: normalizeSpace(username),
-      accountId,
-      password: libraryCache.password
-    };
-  }
-  function parseBaseUrlSafe(value) {
-    const text = normalizeSpace(value).replace(/\/+$/, "");
-    if (!text || !/^https?:\/\/\S+$/i.test(text)) return { ok: false, value: "" };
-    return { ok: true, value: text };
-  }
-  function writeSecret(key, value) {
-    const text = String(value == null ? "" : value);
-    if (key === LIBRARY_REFRESH_KEY) libraryCache.refreshToken = text;
-    if (key === LIBRARY_PASSWORD_KEY) libraryCache.password = text;
-    return persistLibrary({ [key]: text });
-  }
-  function readRefreshToken() {
-    return libraryCache.refreshToken || "";
   }
   function readStoredThreshold(storage) {
     if (storage !== void 0) {
@@ -735,11 +638,11 @@
     const parsed = parseThreshold(value);
     if (!parsed.ok) return { ok: false, value: thresholdCache, persisted: false };
     thresholdCache = parsed.value;
-    return { ok: true, value: thresholdCache, persisted: persistLibrary({ [THRESHOLD_KEY]: String(thresholdCache) }) };
+    return { ok: true, value: thresholdCache, persisted: persist({ [THRESHOLD_KEY]: String(thresholdCache) }) };
   }
   function writeStoredFocusPopular(value) {
     focusCache = Boolean(value);
-    return { ok: true, value: focusCache, persisted: persistLibrary({ [FOCUS_KEY]: focusCache ? "1" : "0" }) };
+    return { ok: true, value: focusCache, persisted: persist({ [FOCUS_KEY]: focusCache ? "1" : "0" }) };
   }
   function readStoredBatchScope(storage) {
     if (storage !== void 0) {
@@ -754,7 +657,7 @@
   }
   function writeStoredBatchScope(value) {
     batchScopeCache = normalizeBatchScope(value);
-    return { ok: true, value: batchScopeCache, persisted: persistLibrary({ [BATCH_SCOPE_KEY]: batchScopeCache }) };
+    return { ok: true, value: batchScopeCache, persisted: persist({ [BATCH_SCOPE_KEY]: batchScopeCache }) };
   }
   function readStoredBatchLayout(storage) {
     if (storage !== void 0) {
@@ -769,7 +672,7 @@
   }
   function writeStoredBatchLayout(value) {
     batchLayoutCache = normalizeBatchLayout(value);
-    return { ok: true, value: batchLayoutCache, persisted: persistLibrary({ [BATCH_LAYOUT_KEY]: batchLayoutCache }) };
+    return { ok: true, value: batchLayoutCache, persisted: persist({ [BATCH_LAYOUT_KEY]: batchLayoutCache }) };
   }
 
   // src/lib/remote.js
@@ -843,105 +746,6 @@
       text: typeof response.text === "string" ? response.text : "",
       contentType: response.contentType || ""
     };
-  }
-  async function fetchJson(urlOrOptions, maybeOptions) {
-    const options = typeof urlOrOptions === "string" ? { ...maybeOptions || {}, url: urlOrOptions } : urlOrOptions || {};
-    const url = options.url;
-    const timeout = Number(options.timeout) > 0 ? Number(options.timeout) : 2e4;
-    const method = options.method || "GET";
-    const headers = Object.assign({ Accept: "application/json" }, options.headers || {});
-    let data;
-    if (options.data !== void 0) {
-      data = JSON.stringify(options.data);
-      headers["Content-Type"] = "application/json";
-    }
-    const response = await sendToBackground({ url, method, headers, data, timeout, responseType: "text" });
-    if (!response) return { ok: false, status: 0, json: null, error: "unreachable" };
-    let json = null;
-    try {
-      json = response.text ? JSON.parse(response.text) : null;
-    } catch (_) {
-    }
-    const status = Number(response.status) || 0;
-    let error = "";
-    if (!json) {
-      error = response.error ? String(response.error) : response.text ? normalizeSpace(response.text).slice(0, 200) : "";
-    } else if (json.detail) {
-      error = typeof json.detail === "string" ? json.detail : normalizeSpace(JSON.stringify(json.detail));
-    }
-    if (!response.ok && !error) error = response.error || "http";
-    return { ok: Boolean(response.ok) && status >= 200 && status < 300, status, json, error };
-  }
-
-  // src/lib/library.js
-  var LIBRARY_CRAWL_PATH = "/api/xhs/crawl/note-urls";
-  var LIBRARY_BATCH_LIMIT = 50;
-  var libraryTokenMemory = { accessToken: "", refreshToken: "", exp: 0 };
-  function storeLibraryAccessToken(token) {
-    libraryTokenMemory.accessToken = String(token || "");
-    libraryTokenMemory.exp = parseTokenExp(libraryTokenMemory.accessToken);
-  }
-  function libraryLogin(cfg) {
-    return fetchJson({
-      method: "POST",
-      url: cfg.baseUrl + "/api/auth/login",
-      data: { username: cfg.username, password: cfg.password }
-    }).then((res) => {
-      if (!res.ok || !res.json || !res.json.access_token) return false;
-      storeLibraryAccessToken(res.json.access_token);
-      if (res.json.refresh_token) {
-        libraryTokenMemory.refreshToken = String(res.json.refresh_token);
-        writeSecret(LIBRARY_REFRESH_KEY, libraryTokenMemory.refreshToken);
-      }
-      return true;
-    });
-  }
-  function libraryRefresh(cfg) {
-    const refresh = libraryTokenMemory.refreshToken || readRefreshToken();
-    if (!refresh) return Promise.resolve(false);
-    return fetchJson({
-      method: "POST",
-      url: cfg.baseUrl + "/api/auth/refresh",
-      data: { refresh_token: refresh }
-    }).then((res) => {
-      if (!res.ok || !res.json || !res.json.access_token) return false;
-      storeLibraryAccessToken(res.json.access_token);
-      return true;
-    });
-  }
-  function ensureLibraryToken(forceRenew) {
-    const cfg = readLibraryConfig();
-    if (!cfg.baseUrl || !cfg.username || !cfg.password) return Promise.resolve({ ok: false, error: "config-missing" });
-    const now = Math.floor(Date.now() / 1e3);
-    if (!forceRenew && libraryTokenMemory.accessToken && libraryTokenMemory.exp - 30 > now) {
-      return Promise.resolve({ ok: true, token: libraryTokenMemory.accessToken });
-    }
-    return libraryRefresh(cfg).then((refreshed) => refreshed ? true : libraryLogin(cfg)).then((logged) => logged ? { ok: true, token: libraryTokenMemory.accessToken } : { ok: false, error: "auth-failed" });
-  }
-  function postCrawlNoteUrls(token, cfg, urls) {
-    return fetchJson({
-      method: "POST",
-      url: cfg.baseUrl + LIBRARY_CRAWL_PATH,
-      headers: { Authorization: "Bearer " + token },
-      data: buildCrawlPayload(cfg.accountId, urls)
-    });
-  }
-  function saveNoteUrlsToLibrary(urls) {
-    const cfg = readLibraryConfig();
-    if (!cfg.baseUrl || !cfg.username || !cfg.password) {
-      return Promise.resolve({ ok: false, status: 0, json: null, error: "config-missing" });
-    }
-    if (!cfg.accountId) return Promise.resolve({ ok: false, status: 0, json: null, error: "account-missing" });
-    return ensureLibraryToken().then((auth) => {
-      if (!auth.ok) return { ok: false, status: 0, json: null, error: auth.error };
-      return postCrawlNoteUrls(auth.token, cfg, urls).then((res) => {
-        if (res.status !== 401) return res;
-        return ensureLibraryToken(true).then((renewed) => {
-          if (!renewed.ok) return { ok: false, status: 0, json: null, error: renewed.error };
-          return postCrawlNoteUrls(renewed.token, cfg, urls);
-        });
-      });
-    });
   }
 
   // src/lib/initial-state.js
@@ -3285,25 +3089,8 @@
   var DOWNLOAD_COVER_MISSING = "未找到笔记封面";
   var COVER_IMAGE_SELECTORS = 'img.cover,img[src*="sns-img"],img[src*="xhscdn"],picture img,article img,section.note-item img,.note-item img';
   var COPY_STATUS_ID = "xhs-enhanced-copy-status";
-  var SAVE_LIBRARY_CLASS = "xhs-enhanced-save-library";
-  var SAVE_LIBRARY_TEXT = "保存入库";
-  var SAVE_LIBRARY_DONE_TEXT = "已入库";
-  var LIBRARY_PAGE_BUTTON_ID = "xhs-enhanced-library-page";
-  var LIBRARY_PAGE_BUTTON_TEXT = "保存到内容库";
-  var LIBRARY_BATCH_BUTTON_ID = "xhs-enhanced-library-batch";
-  var LIBRARY_BATCH_BUTTON_TEXT = "本页全部入库";
-  var LIBRARY_BATCH_EMPTY_TEXT = "本页没有可入库的笔记链接";
   var SETTINGS_BUTTON_ID = "xhs-enhanced-settings";
   var SETTINGS_BUTTON_TEXT = "⚙ 设置";
-  var LIBRARY_SAVED_OK = "已保存到内容库";
-  var LIBRARY_SAVE_FAIL = "内容库保存失败";
-  var LIBRARY_NO_TOKEN = "未获取到 xsec_token，无法采集";
-  var LIBRARY_NO_CONFIG = "请先配置内容库（扩展选项页）";
-  var LIBRARY_NO_ACCOUNT = "内容库未发现可用的小红书 PC 端账号";
-  var LIBRARY_AUTH_FAIL = "内容库登录失败，请检查用户名与密码";
-  var LIBRARY_CONNECT_FAIL = "无法连接内容库服务";
-  var LIBRARY_CHANNEL_MISSING = "扩展无法访问内容库（请重新加载扩展后再试）";
-  var LIBRARY_PERMISSION_MISSING = "内容库服务器未授权：打开扩展选项页点“测试连接”并允许访问该地址";
   var BATCH_BAR_ID = "xhs-enhanced-batch-bar";
   var BATCH_COUNT_ID = "xhs-enhanced-batch-count";
   var BATCH_SELECT_LOADED_ID = "xhs-enhanced-batch-select-loaded";
@@ -3362,9 +3149,6 @@
   var copyStatusTimer = null;
   var copyCoverInFlight = false;
   var downloadCoverInFlight = false;
-  var saveInFlight = false;
-  var libraryPageButton = null;
-  var libraryBatchButton = null;
   var batchBar = null;
   var batchDownloadButton = null;
   var batchSelectLoadedButton = null;
@@ -3533,48 +3317,7 @@
       showCopyStatus(hasPrivilegedChannel() ? DOWNLOAD_COVER_FAIL : DOWNLOAD_COVER_AUTH_FAIL);
     });
   }
-  function resolveSaveUrlFromCard(card) {
-    const link = extractNoteLink(card);
-    if (!link) return { ok: false, url: "", reason: "no-link" };
-    if (!getXsecTokenFromHref(link)) return { ok: false, url: "", reason: "no-token" };
-    return { ok: true, url: link, reason: "" };
-  }
-  function buildDetailNoteUrl() {
-    try {
-      const loc = ROOT2.location;
-      if (!loc || !loc.origin || loc.origin === "null") return "";
-      return loc.origin + loc.pathname + (loc.search || "");
-    } catch (_) {
-      return "";
-    }
-  }
-  function onSaveToLibrary(card, button) {
-    if (saveInFlight) return;
-    const resolved = resolveSaveUrlFromCard(card);
-    if (!resolved.ok) {
-      showCopyStatus(resolved.reason === "no-token" ? LIBRARY_NO_TOKEN : COPY_LINK_FAIL);
-      return;
-    }
-    submitNoteUrlsToLibrary([resolved.url]).then((result) => {
-      if (!result.ok || !button || !button.isConnected) return;
-      button.textContent = SAVE_LIBRARY_DONE_TEXT;
-      button.disabled = true;
-      ROOT2.setTimeout(() => {
-        button.textContent = SAVE_LIBRARY_TEXT;
-        button.disabled = false;
-      }, 2e3);
-    });
-  }
-  function onSaveCurrentDetail() {
-    if (saveInFlight) return;
-    const url = buildDetailNoteUrl();
-    if (!url || !getXsecTokenFromHref(url)) {
-      showCopyStatus(LIBRARY_NO_TOKEN);
-      return;
-    }
-    submitNoteUrlsToLibrary([url]);
-  }
-  function openLibrarySettings() {
+  function openSettings() {
     const chrome = ROOT2.chrome;
     try {
       if (chrome && chrome.runtime && typeof chrome.runtime.openOptionsPage === "function") {
@@ -3583,7 +3326,7 @@
       }
     } catch (_) {
     }
-    showCopyStatus('请在扩展详情页打开"选项"配置内容库');
+    showCopyStatus('请在扩展详情页打开"选项"');
     return false;
   }
   function subscribePreferenceChanges() {
@@ -3611,101 +3354,6 @@
     } catch (_) {
     }
     preferenceChangeHandler = null;
-  }
-  function submitNoteUrlsToLibrary(urls, options) {
-    const silent = Boolean(options && options.silent);
-    if (saveInFlight) return Promise.resolve({ ok: false, saved: 0, failed: 0 });
-    const cfg = readLibraryConfig();
-    if (!cfg.baseUrl || !cfg.username || !cfg.password) {
-      if (!silent) {
-        showCopyStatus(LIBRARY_NO_CONFIG);
-        openLibrarySettings();
-      }
-      return Promise.resolve({ ok: false, saved: 0, failed: 0 });
-    }
-    if (!cfg.accountId) {
-      if (!silent) {
-        showCopyStatus(LIBRARY_NO_ACCOUNT);
-        openLibrarySettings();
-      }
-      return Promise.resolve({ ok: false, saved: 0, failed: 0 });
-    }
-    if (!hasPrivilegedChannel()) {
-      if (!silent) showCopyStatus(LIBRARY_CHANNEL_MISSING);
-      return Promise.resolve({ ok: false, saved: 0, failed: 0 });
-    }
-    saveInFlight = true;
-    if (!silent) showCopyStatus("正在保存到内容库…");
-    const finish = (result) => {
-      saveInFlight = false;
-      const errors = result.json && Array.isArray(result.json.errors) ? result.json.errors : [];
-      const saved = result.json ? Number(result.json.saved_count) || 0 : 0;
-      const failed = errors.length;
-      if (result.ok) {
-        if (failed > 0) {
-          if (!silent) {
-            const message = errors[0] && errors[0].error ? normalizeSpace(String(errors[0].error)) : "";
-            showCopyStatus("采集失败：" + (message || "服务端采集失败"));
-          }
-        } else if (!silent) {
-          showCopyStatus(saved > 0 ? LIBRARY_SAVED_OK : LIBRARY_SAVE_FAIL);
-        }
-        return { ok: saved > 0 && failed === 0, saved, failed };
-      }
-      if (!silent) {
-        if (result.error === "config-missing") {
-          showCopyStatus(LIBRARY_NO_CONFIG);
-          openLibrarySettings();
-        } else if (result.error === "account-missing") {
-          showCopyStatus(LIBRARY_NO_ACCOUNT);
-          openLibrarySettings();
-        } else if (result.error === "auth-failed") showCopyStatus(LIBRARY_AUTH_FAIL);
-        else if (result.error === "permission") showCopyStatus(LIBRARY_PERMISSION_MISSING);
-        else if (result.error === "unreachable" || result.error === "network" || result.error === "timeout") showCopyStatus(LIBRARY_CONNECT_FAIL);
-        else if (result.error) showCopyStatus("保存失败：" + normalizeSpace(result.error));
-        else showCopyStatus(LIBRARY_CONNECT_FAIL);
-      }
-      return { ok: false, saved, failed };
-    };
-    return saveNoteUrlsToLibrary(urls).then(finish);
-  }
-  function onSaveAllVisible() {
-    if (saveInFlight) return;
-    const seen = /* @__PURE__ */ new Set();
-    const urls = [];
-    for (const card of discoverCards(ROOT2.document)) {
-      const resolved = resolveSaveUrlFromCard(card);
-      if (resolved.ok && !seen.has(resolved.url)) {
-        seen.add(resolved.url);
-        urls.push(resolved.url);
-      }
-    }
-    if (!urls.length) {
-      showCopyStatus(LIBRARY_BATCH_EMPTY_TEXT);
-      return;
-    }
-    const batches = [];
-    for (let i = 0; i < urls.length; i += LIBRARY_BATCH_LIMIT) batches.push(urls.slice(i, i + LIBRARY_BATCH_LIMIT));
-    let index = 0;
-    const totals = { saved: 0, failed: 0 };
-    if (libraryBatchButton) libraryBatchButton.disabled = true;
-    const next = () => {
-      if (libraryBatchButton) libraryBatchButton.disabled = index < batches.length;
-      if (index >= batches.length) {
-        showCopyStatus("本页入库完成：成功 " + totals.saved + " 条" + (totals.failed > 0 ? "，失败 " + totals.failed + " 条" : ""));
-        return;
-      }
-      const batch = batches[index];
-      index += 1;
-      showCopyStatus("正在入库 " + index + "/" + batches.length + " 批…");
-      submitNoteUrlsToLibrary(batch, { silent: true }).then((result) => {
-        totals.saved += result.saved;
-        totals.failed += result.failed;
-        if (!result.ok && result.saved === 0 && result.failed === 0) totals.failed += batch.length;
-        next();
-      });
-    };
-    next();
   }
   function ensureCardActions(card) {
     if (!card || !card.querySelector || !card.isConnected) return;
@@ -3735,13 +3383,7 @@
       downloadButton2.textContent = DOWNLOAD_COVER_TEXT;
       downloadButton2.setAttribute("aria-label", DOWNLOAD_COVER_TEXT);
       downloadButton2.addEventListener("click", () => onDownloadCover(card));
-      const saveButton = ROOT2.document.createElement("button");
-      saveButton.type = "button";
-      saveButton.className = SAVE_LIBRARY_CLASS;
-      saveButton.textContent = SAVE_LIBRARY_TEXT;
-      saveButton.setAttribute("aria-label", SAVE_LIBRARY_TEXT);
-      saveButton.addEventListener("click", () => onSaveToLibrary(card, saveButton));
-      container.append(linkButton, coverButton, downloadButton2, saveButton);
+      container.append(linkButton, coverButton, downloadButton2);
       card.appendChild(container);
     }
   }
@@ -4349,7 +3991,7 @@
       #${JUMP_PREV_BUTTON_ID},#${JUMP_BUTTON_ID},#${FOCUS_TOGGLE_ID}{border:0;border-radius:999px;padding:9px 15px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.22);cursor:pointer;transition:background .15s ease,color .15s ease,opacity .15s ease}
       #${JUMP_PREV_BUTTON_ID},#${JUMP_BUTTON_ID}{background:#ff2442;color:#fff}
       #${JUMP_PREV_BUTTON_ID}:hover,#${JUMP_BUTTON_ID}:hover{background:#e61e3c}
-      #${JUMP_PREV_BUTTON_ID}:focus-visible,#${JUMP_BUTTON_ID}:focus-visible,#${FOCUS_TOGGLE_ID}:focus-visible,#${LIBRARY_PAGE_BUTTON_ID}:focus-visible,#${LIBRARY_BATCH_BUTTON_ID}:focus-visible,#${SETTINGS_BUTTON_ID}:focus-visible{outline:2px solid #fff;outline-offset:2px}
+      #${JUMP_PREV_BUTTON_ID}:focus-visible,#${JUMP_BUTTON_ID}:focus-visible,#${FOCUS_TOGGLE_ID}:focus-visible,#${SETTINGS_BUTTON_ID}:focus-visible{outline:2px solid #fff;outline-offset:2px}
       #${FOCUS_TOGGLE_ID}{background:rgba(30,30,30,.88);color:#fff}
       #${FOCUS_TOGGLE_ID}:hover{background:rgba(15,15,15,.98)}
       #${FOCUS_TOGGLE_ID}[aria-pressed="true"]{background:#ff2442;color:#fff}
@@ -4357,10 +3999,6 @@
       .${DIMMED_CLASS}:hover{filter:none;opacity:1}
       #${JUMP_STATUS_ID}{position:fixed;top:136px;right:24px;z-index:2147483646;max-width:260px;padding:9px 13px;border-radius:8px;background:rgba(30,30,30,.92);color:#fff;font:13px/1.5 system-ui,sans-serif;pointer-events:none}
       #${COPY_STATUS_ID}{position:fixed;top:182px;right:24px;z-index:2147483646;max-width:260px;padding:9px 13px;border-radius:8px;background:rgba(30,30,30,.92);color:#fff;font:13px/1.5 system-ui,sans-serif;pointer-events:none}
-      #${LIBRARY_PAGE_BUTTON_ID}{position:fixed;top:88px;right:24px;z-index:2147483646;border:0;border-radius:999px;padding:10px 18px;background:#ff2442;color:#fff;font:600 14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25);cursor:pointer}
-      #${LIBRARY_PAGE_BUTTON_ID}:hover{background:#e61e3c}
-      #${LIBRARY_BATCH_BUTTON_ID}{position:fixed;top:316px;right:24px;z-index:2147483646;border:0;border-radius:999px;padding:10px 18px;background:#ff2442;color:#fff;font:600 14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25);cursor:pointer}
-      #${LIBRARY_BATCH_BUTTON_ID}:hover{background:#e61e3c}#${LIBRARY_BATCH_BUTTON_ID}:disabled{opacity:.55;cursor:default}
       #${SETTINGS_BUTTON_ID}{position:fixed;bottom:24px;right:24px;z-index:2147483646;border:0;border-radius:999px;padding:9px 16px;background:rgba(30,30,30,.88);color:#fff;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.2);cursor:pointer}
       #${SETTINGS_BUTTON_ID}:hover{background:rgba(15,15,15,.98)}
       .${CARD_ACTIONS_CLASS}{position:absolute;top:6px;left:6px;z-index:2147483640;display:flex;gap:4px;opacity:0;transition:opacity .15s ease;pointer-events:none}
@@ -4591,9 +4229,9 @@
       button.id = SETTINGS_BUTTON_ID;
       button.type = "button";
       button.textContent = SETTINGS_BUTTON_TEXT;
-      button.setAttribute("aria-label", "打开扩展选项页（热门阈值、内容库设置）");
-      button.setAttribute("title", "扩展选项：热门阈值 / 内容库设置");
-      button.addEventListener("click", openLibrarySettings);
+      button.setAttribute("aria-label", "打开扩展选项页（热门阈值设置）");
+      button.setAttribute("title", "扩展选项：热门阈值");
+      button.addEventListener("click", openSettings);
       ROOT2.document.body.appendChild(button);
     }
     settingsButton = button;
@@ -4603,65 +4241,14 @@
     if (button) button.remove();
     settingsButton = null;
   }
-  function ensureLibraryPageButton() {
-    if (!ROOT2.document || !ROOT2.document.body) return;
-    let button = libraryPageButton && libraryPageButton.isConnected ? libraryPageButton : ROOT2.document.getElementById(LIBRARY_PAGE_BUTTON_ID);
-    if (!button) {
-      button = ROOT2.document.createElement("button");
-      button.id = LIBRARY_PAGE_BUTTON_ID;
-      button.type = "button";
-      button.textContent = LIBRARY_PAGE_BUTTON_TEXT;
-      button.setAttribute("aria-label", LIBRARY_PAGE_BUTTON_TEXT);
-      button.addEventListener("click", onSaveCurrentDetail);
-      ROOT2.document.body.appendChild(button);
-    }
-    libraryPageButton = button;
-  }
-  function removeLibraryPageButton() {
-    const button = libraryPageButton && libraryPageButton.isConnected ? libraryPageButton : ROOT2.document && ROOT2.document.getElementById(LIBRARY_PAGE_BUTTON_ID);
-    if (button) button.remove();
-    libraryPageButton = null;
-  }
-  function ensureLibraryBatchButton() {
-    if (!ROOT2.document || !ROOT2.document.body) return;
-    let button = libraryBatchButton && libraryBatchButton.isConnected ? libraryBatchButton : ROOT2.document.getElementById(LIBRARY_BATCH_BUTTON_ID);
-    if (!button) {
-      button = ROOT2.document.createElement("button");
-      button.id = LIBRARY_BATCH_BUTTON_ID;
-      button.type = "button";
-      button.textContent = LIBRARY_BATCH_BUTTON_TEXT;
-      button.setAttribute("aria-label", LIBRARY_BATCH_BUTTON_TEXT);
-      button.addEventListener("click", onSaveAllVisible);
-      ROOT2.document.body.appendChild(button);
-    }
-    libraryBatchButton = button;
-  }
-  function removeLibraryBatchButton() {
-    const button = libraryBatchButton && libraryBatchButton.isConnected ? libraryBatchButton : ROOT2.document && ROOT2.document.getElementById(LIBRARY_BATCH_BUTTON_ID);
-    if (button) button.remove();
-    libraryBatchButton = null;
-  }
-  function removeLibraryUi() {
-    removeSettingsButton();
-    removeLibraryPageButton();
-    removeLibraryBatchButton();
-  }
-  function syncLibraryUi() {
+  function syncSettingsUi() {
     if (!ROOT2.document || !ROOT2.document.body) return;
     const route = getCurrentRoute();
-    if (isDetailRoute(route)) {
+    if (isDetailRoute(route) || isTargetRoute(route)) {
       ensureSettingsButton();
-      ensureLibraryPageButton();
-      removeLibraryBatchButton();
       return;
     }
-    if (isTargetRoute(route)) {
-      ensureSettingsButton();
-      ensureLibraryBatchButton();
-      removeLibraryPageButton();
-      return;
-    }
-    removeLibraryUi();
+    removeSettingsButton();
   }
   function syncJumpUi() {
     if (isTargetRoute(getCurrentRoute())) {
@@ -4675,7 +4262,7 @@
     if (destroyed || !ROOT2.document) return;
     counters.batches += 1;
     syncJumpUi();
-    syncLibraryUi();
+    syncSettingsUi();
     syncBatchBar();
     syncGoodsPanel(getCurrentRoute());
     const url = ROOT2.location ? ROOT2.location.href : getCurrentRoute();
@@ -4807,7 +4394,7 @@
     lastUrl = "";
     scan(ROOT2.document);
     syncJumpUi();
-    syncLibraryUi();
+    syncSettingsUi();
     syncBatchBar();
     syncGoodsPanel(getCurrentRoute());
     selection.hydrate().then(() => {
@@ -4833,13 +4420,12 @@
     unsubscribePreferenceChanges();
     for (const [target, type, handler] of eventBindings.splice(0)) target.removeEventListener(type, handler);
     removeJumpUi();
-    removeLibraryUi();
+    removeSettingsButton();
     removeBatchBar();
     removeGoodsPanel();
     clearBatchProgress();
     batchDownloadInFlight = false;
     continuousSelect = false;
-    saveInFlight = false;
     clearCopyStatus();
     cleanupAll();
     const style = ROOT2.document && ROOT2.document.getElementById(STYLE_ID);
@@ -4877,9 +4463,6 @@
     isJpegBlob,
     resolveCoverBlobFromCandidates,
     parseBaseUrl,
-    readLibraryConfig,
-    parseTokenExp,
-    buildCrawlPayload,
     parseInitialStateFromScriptText,
     extractNoteFromInitialStateHtml,
     slimNoteDetail,
@@ -4914,8 +4497,6 @@
     buildGoodsSkuImageFileName,
     planDetailImageGroups,
     GOODS_DETAIL_SLICE_HEIGHT,
-    buildDetailNoteUrl,
-    resolveSaveUrlFromCard,
     cardNoteTargetId,
     resolveCardNoteLink,
     extractCardTitle,

@@ -1,7 +1,7 @@
 // 小红书网页版增强 — content script (isolated world).
-// Highlights hot notes, adds jump/copy/save UI. Library settings live on the
-// extension options page; everything privileged goes through the background
-// service worker. Mirrors the legacy userscript behaviour and test seams.
+// Highlights hot notes, adds jump/copy UI. Settings live on the extension
+// options page; everything privileged goes through the background service
+// worker. Mirrors the legacy userscript behaviour and test seams.
 import { getRoot, isTestMode } from '../lib/env.js';
 import { normalizeSpace } from '../lib/text.js';
 import {
@@ -30,8 +30,6 @@ import {
   normalizeBatchScope,
   normalizeBatchLayout,
   parseBaseUrl,
-  parseTokenExp,
-  buildCrawlPayload,
   parseInitialStateFromScriptText,
   extractNoteFromInitialStateHtml,
   slimNoteDetail,
@@ -43,7 +41,6 @@ import {
   readStoredFocusPopular,
   writeStoredFocusPopular,
   writeStoredThreshold,
-  readLibraryConfig,
   readStoredBatchScope,
   writeStoredBatchScope,
   readStoredBatchLayout,
@@ -52,10 +49,6 @@ import {
   FOCUS_KEY
 } from '../lib/settings.js';
 import { hasPrivilegedChannel, fetchBytes, fetchText, COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } from '../lib/remote.js';
-import {
-  saveNoteUrlsToLibrary,
-  LIBRARY_BATCH_LIMIT
-} from '../lib/library.js';
 import { createInitialStateResolver } from '../lib/initial-state.js';
 import {
   dataUrlToBlob,
@@ -157,25 +150,8 @@ const DOWNLOAD_COVER_AUTH_FAIL = '封面下载失败（扩展无特权通道）'
 const DOWNLOAD_COVER_MISSING = '未找到笔记封面';
 const COVER_IMAGE_SELECTORS = 'img.cover,img[src*="sns-img"],img[src*="xhscdn"],picture img,article img,section.note-item img,.note-item img';
 const COPY_STATUS_ID = 'xhs-enhanced-copy-status';
-const SAVE_LIBRARY_CLASS = 'xhs-enhanced-save-library';
-const SAVE_LIBRARY_TEXT = '保存入库';
-const SAVE_LIBRARY_DONE_TEXT = '已入库';
-const LIBRARY_PAGE_BUTTON_ID = 'xhs-enhanced-library-page';
-const LIBRARY_PAGE_BUTTON_TEXT = '保存到内容库';
-const LIBRARY_BATCH_BUTTON_ID = 'xhs-enhanced-library-batch';
-const LIBRARY_BATCH_BUTTON_TEXT = '本页全部入库';
-const LIBRARY_BATCH_EMPTY_TEXT = '本页没有可入库的笔记链接';
 const SETTINGS_BUTTON_ID = 'xhs-enhanced-settings';
 const SETTINGS_BUTTON_TEXT = '⚙ 设置';
-const LIBRARY_SAVED_OK = '已保存到内容库';
-const LIBRARY_SAVE_FAIL = '内容库保存失败';
-const LIBRARY_NO_TOKEN = '未获取到 xsec_token，无法采集';
-const LIBRARY_NO_CONFIG = '请先配置内容库（扩展选项页）';
-const LIBRARY_NO_ACCOUNT = '内容库未发现可用的小红书 PC 端账号';
-const LIBRARY_AUTH_FAIL = '内容库登录失败，请检查用户名与密码';
-const LIBRARY_CONNECT_FAIL = '无法连接内容库服务';
-const LIBRARY_CHANNEL_MISSING = '扩展无法访问内容库（请重新加载扩展后再试）';
-const LIBRARY_PERMISSION_MISSING = '内容库服务器未授权：打开扩展选项页点“测试连接”并允许访问该地址';
 
 const BATCH_BAR_ID = 'xhs-enhanced-batch-bar';
 const BATCH_COUNT_ID = 'xhs-enhanced-batch-count';
@@ -234,9 +210,6 @@ let copyStatus = null;
 let copyStatusTimer = null;
 let copyCoverInFlight = false;
 let downloadCoverInFlight = false;
-let saveInFlight = false;
-let libraryPageButton = null;
-let libraryBatchButton = null;
 let batchBar = null;
 let batchDownloadButton = null;
 let batchSelectLoadedButton = null;
@@ -417,49 +390,7 @@ function onFocusToggleClick() {
       });
   }
 
-  function resolveSaveUrlFromCard(card) {
-    const link = extractNoteLink(card);
-    if (!link) return { ok: false, url: '', reason: 'no-link' };
-    if (!getXsecTokenFromHref(link)) return { ok: false, url: '', reason: 'no-token' };
-    return { ok: true, url: link, reason: '' };
-  }
-
-  function buildDetailNoteUrl() {
-    try {
-      const loc = ROOT.location;
-      if (!loc || !loc.origin || loc.origin === 'null') return '';
-      return loc.origin + loc.pathname + (loc.search || '');
-    } catch (_) {
-      return '';
-    }
-  }
-
-  function onSaveToLibrary(card, button) {
-    if (saveInFlight) return;
-    const resolved = resolveSaveUrlFromCard(card);
-    if (!resolved.ok) {
-      showCopyStatus(resolved.reason === 'no-token' ? LIBRARY_NO_TOKEN : COPY_LINK_FAIL);
-      return;
-    }
-    submitNoteUrlsToLibrary([resolved.url]).then(result => {
-      if (!result.ok || !button || !button.isConnected) return;
-      button.textContent = SAVE_LIBRARY_DONE_TEXT;
-      button.disabled = true;
-      ROOT.setTimeout(() => {
-        button.textContent = SAVE_LIBRARY_TEXT;
-        button.disabled = false;
-      }, 2000);
-    });
-  }
-
-  function onSaveCurrentDetail() {
-    if (saveInFlight) return;
-    const url = buildDetailNoteUrl();
-    if (!url || !getXsecTokenFromHref(url)) { showCopyStatus(LIBRARY_NO_TOKEN); return; }
-    submitNoteUrlsToLibrary([url]);
-  }
-
-  function openLibrarySettings() {
+  function openSettings() {
     const chrome = ROOT.chrome;
     try {
       if (chrome && chrome.runtime && typeof chrome.runtime.openOptionsPage === 'function') {
@@ -467,7 +398,7 @@ function onFocusToggleClick() {
         return true;
       }
     } catch (_) {}
-    showCopyStatus('请在扩展详情页打开"选项"配置内容库');
+    showCopyStatus('请在扩展详情页打开"选项"');
     return false;
   }
 
@@ -500,96 +431,6 @@ function onFocusToggleClick() {
     preferenceChangeHandler = null;
   }
 
-  function submitNoteUrlsToLibrary(urls, options) {
-    const silent = Boolean(options && options.silent);
-    if (saveInFlight) return Promise.resolve({ ok: false, saved: 0, failed: 0 });
-    const cfg = readLibraryConfig();
-    if (!cfg.baseUrl || !cfg.username || !cfg.password) {
-      if (!silent) {
-        showCopyStatus(LIBRARY_NO_CONFIG);
-        openLibrarySettings();
-      }
-      return Promise.resolve({ ok: false, saved: 0, failed: 0 });
-    }
-    if (!cfg.accountId) {
-      if (!silent) {
-        showCopyStatus(LIBRARY_NO_ACCOUNT);
-        openLibrarySettings();
-      }
-      return Promise.resolve({ ok: false, saved: 0, failed: 0 });
-    }
-    if (!hasPrivilegedChannel()) {
-      if (!silent) showCopyStatus(LIBRARY_CHANNEL_MISSING);
-      return Promise.resolve({ ok: false, saved: 0, failed: 0 });
-    }
-    saveInFlight = true;
-    if (!silent) showCopyStatus('正在保存到内容库…');
-    const finish = result => {
-      saveInFlight = false;
-      const errors = result.json && Array.isArray(result.json.errors) ? result.json.errors : [];
-      const saved = result.json ? Number(result.json.saved_count) || 0 : 0;
-      const failed = errors.length;
-      if (result.ok) {
-        if (failed > 0) {
-          if (!silent) {
-            const message = errors[0] && errors[0].error ? normalizeSpace(String(errors[0].error)) : '';
-            showCopyStatus('采集失败：' + (message || '服务端采集失败'));
-          }
-        } else if (!silent) {
-          showCopyStatus(saved > 0 ? LIBRARY_SAVED_OK : LIBRARY_SAVE_FAIL);
-        }
-        return { ok: saved > 0 && failed === 0, saved, failed };
-      }
-      if (!silent) {
-        if (result.error === 'config-missing') { showCopyStatus(LIBRARY_NO_CONFIG); openLibrarySettings(); }
-        else if (result.error === 'account-missing') { showCopyStatus(LIBRARY_NO_ACCOUNT); openLibrarySettings(); }
-        else if (result.error === 'auth-failed') showCopyStatus(LIBRARY_AUTH_FAIL);
-        else if (result.error === 'permission') showCopyStatus(LIBRARY_PERMISSION_MISSING);
-        else if (result.error === 'unreachable' || result.error === 'network' || result.error === 'timeout') showCopyStatus(LIBRARY_CONNECT_FAIL);
-        else if (result.error) showCopyStatus('保存失败：' + normalizeSpace(result.error));
-        else showCopyStatus(LIBRARY_CONNECT_FAIL);
-      }
-      return { ok: false, saved, failed };
-    };
-    return saveNoteUrlsToLibrary(urls).then(finish);
-  }
-
-  function onSaveAllVisible() {
-    if (saveInFlight) return;
-    const seen = new Set();
-    const urls = [];
-    for (const card of discoverCards(ROOT.document)) {
-      const resolved = resolveSaveUrlFromCard(card);
-      if (resolved.ok && !seen.has(resolved.url)) {
-        seen.add(resolved.url);
-        urls.push(resolved.url);
-      }
-    }
-    if (!urls.length) { showCopyStatus(LIBRARY_BATCH_EMPTY_TEXT); return; }
-    const batches = [];
-    for (let i = 0; i < urls.length; i += LIBRARY_BATCH_LIMIT) batches.push(urls.slice(i, i + LIBRARY_BATCH_LIMIT));
-    let index = 0;
-    const totals = { saved: 0, failed: 0 };
-    if (libraryBatchButton) libraryBatchButton.disabled = true;
-    const next = () => {
-      if (libraryBatchButton) libraryBatchButton.disabled = index < batches.length;
-      if (index >= batches.length) {
-        showCopyStatus('本页入库完成：成功 ' + totals.saved + ' 条' + (totals.failed > 0 ? '，失败 ' + totals.failed + ' 条' : ''));
-        return;
-      }
-      const batch = batches[index];
-      index += 1;
-      showCopyStatus('正在入库 ' + index + '/' + batches.length + ' 批…');
-      submitNoteUrlsToLibrary(batch, { silent: true }).then(result => {
-        totals.saved += result.saved;
-        totals.failed += result.failed;
-        if (!result.ok && result.saved === 0 && result.failed === 0) totals.failed += batch.length;
-        next();
-      });
-    };
-    next();
-  }
-
   function ensureCardActions(card) {
     if (!card || !card.querySelector || !card.isConnected) return;
     if (!isTargetRoute(getCurrentRoute())) {
@@ -618,13 +459,7 @@ function onFocusToggleClick() {
       downloadButton.textContent = DOWNLOAD_COVER_TEXT;
       downloadButton.setAttribute('aria-label', DOWNLOAD_COVER_TEXT);
       downloadButton.addEventListener('click', () => onDownloadCover(card));
-      const saveButton = ROOT.document.createElement('button');
-      saveButton.type = 'button';
-      saveButton.className = SAVE_LIBRARY_CLASS;
-      saveButton.textContent = SAVE_LIBRARY_TEXT;
-      saveButton.setAttribute('aria-label', SAVE_LIBRARY_TEXT);
-      saveButton.addEventListener('click', () => onSaveToLibrary(card, saveButton));
-      container.append(linkButton, coverButton, downloadButton, saveButton);
+      container.append(linkButton, coverButton, downloadButton);
       card.appendChild(container);
     }
   }
@@ -1275,7 +1110,7 @@ function onFocusToggleClick() {
       #${JUMP_PREV_BUTTON_ID},#${JUMP_BUTTON_ID},#${FOCUS_TOGGLE_ID}{border:0;border-radius:999px;padding:9px 15px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.22);cursor:pointer;transition:background .15s ease,color .15s ease,opacity .15s ease}
       #${JUMP_PREV_BUTTON_ID},#${JUMP_BUTTON_ID}{background:#ff2442;color:#fff}
       #${JUMP_PREV_BUTTON_ID}:hover,#${JUMP_BUTTON_ID}:hover{background:#e61e3c}
-      #${JUMP_PREV_BUTTON_ID}:focus-visible,#${JUMP_BUTTON_ID}:focus-visible,#${FOCUS_TOGGLE_ID}:focus-visible,#${LIBRARY_PAGE_BUTTON_ID}:focus-visible,#${LIBRARY_BATCH_BUTTON_ID}:focus-visible,#${SETTINGS_BUTTON_ID}:focus-visible{outline:2px solid #fff;outline-offset:2px}
+      #${JUMP_PREV_BUTTON_ID}:focus-visible,#${JUMP_BUTTON_ID}:focus-visible,#${FOCUS_TOGGLE_ID}:focus-visible,#${SETTINGS_BUTTON_ID}:focus-visible{outline:2px solid #fff;outline-offset:2px}
       #${FOCUS_TOGGLE_ID}{background:rgba(30,30,30,.88);color:#fff}
       #${FOCUS_TOGGLE_ID}:hover{background:rgba(15,15,15,.98)}
       #${FOCUS_TOGGLE_ID}[aria-pressed="true"]{background:#ff2442;color:#fff}
@@ -1283,10 +1118,6 @@ function onFocusToggleClick() {
       .${DIMMED_CLASS}:hover{filter:none;opacity:1}
       #${JUMP_STATUS_ID}{position:fixed;top:136px;right:24px;z-index:2147483646;max-width:260px;padding:9px 13px;border-radius:8px;background:rgba(30,30,30,.92);color:#fff;font:13px/1.5 system-ui,sans-serif;pointer-events:none}
       #${COPY_STATUS_ID}{position:fixed;top:182px;right:24px;z-index:2147483646;max-width:260px;padding:9px 13px;border-radius:8px;background:rgba(30,30,30,.92);color:#fff;font:13px/1.5 system-ui,sans-serif;pointer-events:none}
-      #${LIBRARY_PAGE_BUTTON_ID}{position:fixed;top:88px;right:24px;z-index:2147483646;border:0;border-radius:999px;padding:10px 18px;background:#ff2442;color:#fff;font:600 14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25);cursor:pointer}
-      #${LIBRARY_PAGE_BUTTON_ID}:hover{background:#e61e3c}
-      #${LIBRARY_BATCH_BUTTON_ID}{position:fixed;top:316px;right:24px;z-index:2147483646;border:0;border-radius:999px;padding:10px 18px;background:#ff2442;color:#fff;font:600 14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25);cursor:pointer}
-      #${LIBRARY_BATCH_BUTTON_ID}:hover{background:#e61e3c}#${LIBRARY_BATCH_BUTTON_ID}:disabled{opacity:.55;cursor:default}
       #${SETTINGS_BUTTON_ID}{position:fixed;bottom:24px;right:24px;z-index:2147483646;border:0;border-radius:999px;padding:9px 16px;background:rgba(30,30,30,.88);color:#fff;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.2);cursor:pointer}
       #${SETTINGS_BUTTON_ID}:hover{background:rgba(15,15,15,.98)}
       .${CARD_ACTIONS_CLASS}{position:absolute;top:6px;left:6px;z-index:2147483640;display:flex;gap:4px;opacity:0;transition:opacity .15s ease;pointer-events:none}
@@ -1534,9 +1365,9 @@ let preferenceChangeHandler = null;
       button.id = SETTINGS_BUTTON_ID;
       button.type = 'button';
       button.textContent = SETTINGS_BUTTON_TEXT;
-      button.setAttribute('aria-label', '打开扩展选项页（热门阈值、内容库设置）');
-      button.setAttribute('title', '扩展选项：热门阈值 / 内容库设置');
-      button.addEventListener('click', openLibrarySettings);
+      button.setAttribute('aria-label', '打开扩展选项页（热门阈值设置）');
+      button.setAttribute('title', '扩展选项：热门阈值');
+      button.addEventListener('click', openSettings);
       ROOT.document.body.appendChild(button);
     }
     settingsButton = button;
@@ -1548,72 +1379,15 @@ let preferenceChangeHandler = null;
     settingsButton = null;
   }
 
-  function ensureLibraryPageButton() {
-    if (!ROOT.document || !ROOT.document.body) return;
-    let button = libraryPageButton && libraryPageButton.isConnected ? libraryPageButton : ROOT.document.getElementById(LIBRARY_PAGE_BUTTON_ID);
-    if (!button) {
-      button = ROOT.document.createElement('button');
-      button.id = LIBRARY_PAGE_BUTTON_ID;
-      button.type = 'button';
-      button.textContent = LIBRARY_PAGE_BUTTON_TEXT;
-      button.setAttribute('aria-label', LIBRARY_PAGE_BUTTON_TEXT);
-      button.addEventListener('click', onSaveCurrentDetail);
-      ROOT.document.body.appendChild(button);
-    }
-    libraryPageButton = button;
-  }
-
-  function removeLibraryPageButton() {
-    const button = libraryPageButton && libraryPageButton.isConnected ? libraryPageButton : ROOT.document && ROOT.document.getElementById(LIBRARY_PAGE_BUTTON_ID);
-    if (button) button.remove();
-    libraryPageButton = null;
-  }
-
-  function ensureLibraryBatchButton() {
-    if (!ROOT.document || !ROOT.document.body) return;
-    let button = libraryBatchButton && libraryBatchButton.isConnected ? libraryBatchButton : ROOT.document.getElementById(LIBRARY_BATCH_BUTTON_ID);
-    if (!button) {
-      button = ROOT.document.createElement('button');
-      button.id = LIBRARY_BATCH_BUTTON_ID;
-      button.type = 'button';
-      button.textContent = LIBRARY_BATCH_BUTTON_TEXT;
-      button.setAttribute('aria-label', LIBRARY_BATCH_BUTTON_TEXT);
-      button.addEventListener('click', onSaveAllVisible);
-      ROOT.document.body.appendChild(button);
-    }
-    libraryBatchButton = button;
-  }
-
-  function removeLibraryBatchButton() {
-    const button = libraryBatchButton && libraryBatchButton.isConnected ? libraryBatchButton : ROOT.document && ROOT.document.getElementById(LIBRARY_BATCH_BUTTON_ID);
-    if (button) button.remove();
-    libraryBatchButton = null;
-  }
-
-  function removeLibraryUi() {
-    removeSettingsButton();
-    removeLibraryPageButton();
-    removeLibraryBatchButton();
-  }
-
-  function syncLibraryUi() {
+  // The ⚙ settings button shows on target routes and note detail views.
+  function syncSettingsUi() {
     if (!ROOT.document || !ROOT.document.body) return;
     const route = getCurrentRoute();
-    if (isDetailRoute(route)) {
-      // Note detail views (also the nested search/profile modal URLs) get the
-      // floating save button instead of the batch tools.
+    if (isDetailRoute(route) || isTargetRoute(route)) {
       ensureSettingsButton();
-      ensureLibraryPageButton();
-      removeLibraryBatchButton();
       return;
     }
-    if (isTargetRoute(route)) {
-      ensureSettingsButton();
-      ensureLibraryBatchButton();
-      removeLibraryPageButton();
-      return;
-    }
-    removeLibraryUi();
+    removeSettingsButton();
   }
 
   function syncJumpUi() {
@@ -1629,7 +1403,7 @@ let preferenceChangeHandler = null;
     if (destroyed || !ROOT.document) return;
     counters.batches += 1;
     syncJumpUi();
-    syncLibraryUi();
+    syncSettingsUi();
     syncBatchBar();
     syncGoodsPanel(getCurrentRoute());
     const url = ROOT.location ? ROOT.location.href : getCurrentRoute();
@@ -1780,7 +1554,7 @@ let preferenceChangeHandler = null;
     lastUrl = '';
     scan(ROOT.document);
     syncJumpUi();
-    syncLibraryUi();
+    syncSettingsUi();
     syncBatchBar();
     syncGoodsPanel(getCurrentRoute());
     selection.hydrate().then(() => {
@@ -1806,13 +1580,12 @@ let preferenceChangeHandler = null;
     unsubscribePreferenceChanges();
     for (const [target, type, handler] of eventBindings.splice(0)) target.removeEventListener(type, handler);
     removeJumpUi();
-    removeLibraryUi();
+    removeSettingsButton();
     removeBatchBar();
     removeGoodsPanel();
     clearBatchProgress();
     batchDownloadInFlight = false;
     continuousSelect = false;
-    saveInFlight = false;
     clearCopyStatus();
     cleanupAll();
     const style = ROOT.document && ROOT.document.getElementById(STYLE_ID);
@@ -1829,7 +1602,7 @@ let preferenceChangeHandler = null;
     pickLargestFromSrcset, buildCoverFileName,
     toCdnObjectPath, isForcedJpegCandidate, sniffImageMimeFromBytes, looksLikeImageBytes,
     isJpegBlob, resolveCoverBlobFromCandidates,
-    parseBaseUrl, readLibraryConfig, parseTokenExp, buildCrawlPayload,
+    parseBaseUrl,
     parseInitialStateFromScriptText,
     extractNoteFromInitialStateHtml, slimNoteDetail, pickBestImageUrl,
     isGoodsDetailRoute, getGoodsIdFromHref, extractUrlsFromText,
@@ -1843,7 +1616,7 @@ let preferenceChangeHandler = null;
     SCALE_DOWN_FACTOR, SCALE_DOWN_MIN, scaledDimensions,
     dedupeSkuEntries, buildGoodsSkuImageFileName,
     planDetailImageGroups, GOODS_DETAIL_SLICE_HEIGHT,
-    buildDetailNoteUrl, resolveSaveUrlFromCard, cardNoteTargetId, resolveCardNoteLink,
+    cardNoteTargetId, resolveCardNoteLink,
     extractCardTitle, snapshotFromCard, onBatchDownload, mapWithConcurrency,
     buildZip, splitZipEntries, buildBatchZipFileName, buildNoteFolderName, buildImageFileName,
     buildFlatEntryName, readStoredBatchLayout,
@@ -1896,8 +1669,8 @@ let preferenceChangeHandler = null;
     ROOT.__XHS_ENHANCED_TEST_API__ = testApi;
   }
 
-  // Wait for chrome.storage hydration before the first scan: the library
-  // settings cache must be warm so synchronous reads see persisted values.
+  // Wait for chrome.storage hydration before the first scan: the settings
+  // cache must be warm so synchronous reads see persisted values.
   if (ROOT.document) {
     ready.then(() => { init(); });
   }

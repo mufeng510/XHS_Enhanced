@@ -8,16 +8,11 @@
   <iframe hidden id="dynamic-source" src="../fixtures/dynamic-page.html"></iframe>
   <iframe hidden id="off-source" src="test-mode-off.html"></iframe>
   <script>
-    // Test-mode boot + chrome.* mock. The seeded library settings mirror what the
-    // options page would persist; content.js warms its cache from this store.
+    // Test-mode boot + chrome.* mock. content.js warms its preference cache
+    // from this store.
     globalThis.__XHS_ENHANCED_TEST_MODE__ = true;
     globalThis.__XHS_ORIGINAL_HISTORY__ = { pushState: history.pushState, replaceState: history.replaceState };
-    globalThis.__XHS_CHROME_STORE__ = {
-      'xhs-enhanced:library-base-url': 'http://127.0.0.1:8000',
-      'xhs-enhanced:library-username': 'tester',
-      'xhs-enhanced:library-account-id': '7',
-      'xhs-enhanced:library-password': 'secret123'
-    };
+    globalThis.__XHS_CHROME_STORE__ = {};
     (function () {
       const jpegBytes = new Uint8Array(64);
       jpegBytes.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00]);
@@ -74,22 +69,7 @@
           return Promise.resolve({ ok: true, status: 200, contentType: 'text/html', text: FAKE_DETAIL_HTML });
         }
         const url = String((message && message.url) || '');
-        let status = 404;
-        let body = '{}';
-        if (url.endsWith('/api/auth/login')) {
-          status = 200;
-          body = JSON.stringify({ access_token: 'at', refresh_token: 'rt', token_type: 'bearer', user: { id: 1 } });
-        } else if (url.endsWith('/api/auth/refresh')) {
-          status = 200;
-          body = JSON.stringify({ access_token: 'at2', token_type: 'bearer' });
-        } else if (url.endsWith('/api/xhs/crawl/note-urls')) {
-          status = globalThis.__XHSE_CRAWL_STATUS__ || 200;
-          body = JSON.stringify(globalThis.__XHSE_CRAWL_BODY__ || { saved_count: 1, result_count: 1, errors: [], items: [] });
-        } else if (url.endsWith('/api/health')) {
-          status = 200;
-          body = '{"status":"ok"}';
-        }
-        return Promise.resolve({ ok: status >= 200 && status < 300, status, text: body, contentType: 'application/json' });
+        return Promise.resolve({ ok: false, status: 404, text: '{}', contentType: 'application/json' });
       };
       globalThis.chrome = {
         runtime: {

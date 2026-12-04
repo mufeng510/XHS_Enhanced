@@ -1,11 +1,9 @@
-// Privileged network channel. Page-side fetch() to the content-library server is
-// blocked by that server's CORS allow-list, and cross-origin image bytes from
-// catchable origins need elevated privileges — so all such requests go through
+// Privileged network channel. Page-side fetch() to cross-origin image bytes is
+// blocked by CORS and CDN hotlink protection — so all such requests go through
 // the extension's background service worker, which holds host permissions.
 // Binary responses come back base64 (structured clone cannot carry ArrayBuffer
 // from the worker reliably across all Chromium versions).
 import { getChrome } from './env.js';
-import { normalizeSpace } from './text.js';
 
 export const FETCH_MESSAGE = 'xhs-enhanced:fetch';
 export const COLLECT_NOTE_VIA_TAB_MESSAGE = 'xhs-enhanced:collect-note-via-tab';
@@ -90,37 +88,4 @@ export async function fetchText(url, options = {}) {
     text: typeof response.text === 'string' ? response.text : '',
     contentType: response.contentType || ''
   };
-}
-
-// JSON API channel for the content library. Resolves to
-// { ok, status, json, error } — error is a human-readable snippet on HTTP or
-// parse failures, or a machine code ('network', 'timeout', 'permission',
-// 'unreachable') when the request never produced a JSON body.
-// Accepts either fetchJson(url, options) or fetchJson(options-object).
-export async function fetchJson(urlOrOptions, maybeOptions) {
-  const options = typeof urlOrOptions === 'string' ? { ...(maybeOptions || {}), url: urlOrOptions } : (urlOrOptions || {});
-  const url = options.url;
-  const timeout = Number(options.timeout) > 0 ? Number(options.timeout) : 20000;
-  const method = options.method || 'GET';
-  const headers = Object.assign({ Accept: 'application/json' }, options.headers || {});
-  let data;
-  if (options.data !== undefined) {
-    data = JSON.stringify(options.data);
-    headers['Content-Type'] = 'application/json';
-  }
-  const response = await sendToBackground({ url, method, headers, data, timeout, responseType: 'text' });
-  if (!response) return { ok: false, status: 0, json: null, error: 'unreachable' };
-  let json = null;
-  try {
-    json = response.text ? JSON.parse(response.text) : null;
-  } catch (_) {}
-  const status = Number(response.status) || 0;
-  let error = '';
-  if (!json) {
-    error = response.error ? String(response.error) : (response.text ? normalizeSpace(response.text).slice(0, 200) : '');
-  } else if (json.detail) {
-    error = typeof json.detail === 'string' ? json.detail : normalizeSpace(JSON.stringify(json.detail));
-  }
-  if (!response.ok && !error) error = response.error || 'http';
-  return { ok: Boolean(response.ok) && status >= 200 && status < 300, status, json, error };
 }

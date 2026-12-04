@@ -54,7 +54,6 @@ npm run package        # 产出 dist/xhs-enhanced-extension-v2.2.0.zip
 ## 3. 已知注意点
 
 - 官方 Google Chrome **不允许** `--load-extension` 命令行参数；本地验证请用 `chrome://extensions` → 开发者模式 → 加载已解压的扩展，或改用 Chromium / Edge（`--load-extension` 可用）。
-- 内容库服务器地址任意（局域网 IP/自定义域名）靠 **optional_host_permissions + 运行时申请** 实现，审核常对此提问——审核备注中说明“只向用户自己填写的自建服务器发起请求，逐来源、用户手势触发”，并附 `store/permissions.md`。
 - `declarativeNetRequestWithHostAccess` 只为两个 CDN 域名（`*.xhscdn.com`、`ci.xiaohongshu.com`）设置 Referer，不拦截请求；规则在运行时对全浏览器生效（仅这两个主机下改写 Referer，不影响其它站点）。如审核追问，附 `extension/rules.json` 链接与 `store/permissions.md` 的说明。
 - 首次上架后版本号遵循 semver；更新 zip 时同步 `extension/manifest.json` 的 `version` 与 `package.json`。
 - 隐私政策需要公网 URL。可放在仓库内（raw.githubusercontent.com 链接）或 GitHub Pages；提交前先把该 URL 填好。

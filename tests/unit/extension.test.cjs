@@ -520,59 +520,6 @@ test('detail route predicate accepts note detail paths only', () => {
   assert.equal(api.isTargetRoute('/explore/abc'), false, 'detail routes stay outside scan/target routes');
 });
 
-test('crawl payload matches the content-library batch API contract', () => {
-  const api = load().__XHS_ENHANCED_TEST_API__;
-  const payload = api.buildCrawlPayload(7, ['u1', 'u2']);
-  assert.equal(payload.account_id, 7);
-  assert.equal(payload.urls.join('|'), 'u1|u2');
-  assert.equal(payload.save_to_library, true);
-  assert.equal(payload.fetch_comments, false);
-  const coerced = api.buildCrawlPayload('9', ['u1']);
-  assert.equal(coerced.account_id, 9);
-  assert.equal(coerced.urls.join('|'), 'u1');
-  const filtered = api.buildCrawlPayload(1, ['u1', 2, null, '']);
-  assert.equal(filtered.urls.join('|'), 'u1');
-  const nonArray = api.buildCrawlPayload(1, 'u1');
-  assert.equal(nonArray.urls.length, 0);
-});
-
-test('parseTokenExp decodes the unverified JWT payload exp', () => {
-  const api = load().__XHS_ENHANCED_TEST_API__;
-  const exp = 1900000000;
-  const header = Buffer.from('{"alg":"HS256"}').toString('base64');
-  const payload = Buffer.from(JSON.stringify({ user_id: 1, token_type: 'access', exp })).toString('base64');
-  assert.equal(api.parseTokenExp(`${header}.${payload}.sig`), exp);
-  const urlSafe = Buffer.from(JSON.stringify({ exp })).toString('base64url');
-  assert.equal(api.parseTokenExp(`h.${urlSafe}.sig`), exp);
-  for (const token of ['', 'garbage', 'a.b.c', `${header}.${Buffer.from('not json').toString('base64')}.sig`]) {
-    assert.equal(api.parseTokenExp(token), 0, token);
-  }
-});
-
-test('readLibraryConfig reads keys safely and normalizes base url', () => {
-  const api = load().__XHS_ENHANCED_TEST_API__;
-  const stored = {
-    getItem(key) {
-      if (key === 'xhs-enhanced:library-base-url') return ' http://127.0.0.1:8000/// ';
-      if (key === 'xhs-enhanced:library-username') return ' tester ';
-      if (key === 'xhs-enhanced:library-account-id') return '7';
-      return null;
-    }
-  };
-  const cfg = api.readLibraryConfig(stored);
-  assert.equal(cfg.baseUrl, 'http://127.0.0.1:8000');
-  assert.equal(cfg.username, 'tester');
-  assert.equal(cfg.accountId, 7);
-  assert.equal(cfg.password, '');
-  for (const storage of [null, { getItem() { throw new Error('blocked'); } }, { getItem: () => 'junk' }]) {
-    const fallback = api.readLibraryConfig(storage);
-    assert.equal(fallback.baseUrl, '');
-    assert.equal(fallback.accountId, 0);
-  }
-  assert.equal(api.readLibraryConfig({ getItem: key => key === 'xhs-enhanced:library-base-url' ? 'ftp://bad' : null }).baseUrl, '');
-  assert.equal(api.readLibraryConfig({ getItem: key => key === 'xhs-enhanced:library-account-id' ? '-3' : null }).accountId, 0);
-});
-
 test('parseInitialStateFromScriptText parses the serialized state safely', () => {
   const api = load().__XHS_ENHANCED_TEST_API__;
   assert.equal(typeof api.parseInitialStateFromScriptText, 'function');
@@ -588,78 +535,6 @@ test('parseInitialStateFromScriptText parses the serialized state safely', () =>
   for (const bad of ['', 'window.__INITIAL_STATE__=', 'window.__INITIAL_STATE__={', 'no marker here', 'window.__INITIAL_STATE__=foo()']) {
     assert.equal(api.parseInitialStateFromScriptText(bad), null, String(bad).slice(0, 40));
   }
-});
-
-test('chrome.storage.local backs the library settings cache and migrates legacy localStorage keys', async () => {
-  const store = {
-    'xhs-enhanced:library-base-url': 'http://127.0.0.1:8000',
-    'xhs-enhanced:library-username': ' tester ',
-    'xhs-enhanced:library-account-id': '7',
-    'xhs-enhanced:library-password': 'secret123',
-    'xhs-enhanced:library-refresh-token': 'refresh-xyz'
-  };
-  const setCalls = [];
-  const localStorageMock = (() => {
-    const map = new Map([['xhs-enhanced:library-base-url', 'http://legacy:9000'], ['xhs-enhanced:library-username', 'legacy-user']]);
-    return {
-      getItem: key => (map.has(key) ? map.get(key) : null),
-      setItem: (key, value) => map.set(key, String(value)),
-      removeItem: key => map.delete(key)
-    };
-  })();
-  const onChangedListeners = [];
-  const extras = {
-    chrome: {
-      storage: {
-        onChanged: {
-          addListener(listener) { onChangedListeners.push(listener); }
-        },
-        local: {
-          async get(keys) {
-            if (keys == null) return { ...store };
-            const wanted = Array.isArray(keys) ? keys : [keys];
-            const out = {};
-            for (const key of wanted) if (Object.prototype.hasOwnProperty.call(store, key)) out[key] = store[key];
-            return out;
-          },
-          async set(patch) {
-            const changes = {};
-            for (const [key, value] of Object.entries(patch)) {
-              changes[key] = { oldValue: store[key], newValue: value };
-              store[key] = value;
-            }
-            for (const listener of onChangedListeners) listener(changes, 'local');
-            setCalls.push(Object.assign({}, patch));
-          },
-          async remove(keys) { for (const key of [].concat(keys)) delete store[key]; }
-        }
-      }
-    }
-  };
-  const ctx = load('/user/profile/abc', true, localStorageMock, extras);
-  const api = ctx.__XHS_ENHANCED_TEST_API__;
-  await new Promise(resolve => setImmediate(resolve));
-  const cfg = api.readLibraryConfig();
-  // chrome.storage wins; legacy localStorage only fills gaps.
-  assert.equal(cfg.baseUrl, 'http://127.0.0.1:8000');
-  assert.equal(cfg.username, 'tester');
-  assert.equal(cfg.accountId, 7);
-  assert.equal(cfg.password, 'secret123');
-  // A write from another extension context (the options page) is merged live.
-  for (const listener of onChangedListeners) {
-    listener({
-      'xhs-enhanced:library-base-url': { newValue: 'http://10.0.0.9:8000' },
-      'xhs-enhanced:library-username': { newValue: 'other-user' }
-    }, 'local');
-  }
-  const cfg2 = api.readLibraryConfig();
-  assert.equal(cfg2.baseUrl, 'http://10.0.0.9:8000');
-  assert.equal(cfg2.username, 'other-user');
-  // Unrelated areas are ignored.
-  for (const listener of onChangedListeners) {
-    listener({ 'xhs-enhanced:library-base-url': { newValue: 'http://nope:1' } }, 'sync');
-  }
-  assert.equal(api.readLibraryConfig().baseUrl, 'http://10.0.0.9:8000');
 });
 
 test('parseQueryValue tolerates malformed percent-encoding instead of throwing', () => {
@@ -682,20 +557,22 @@ test('sniffImageMimeFromBytes distinguishes heic from avif and rejects other mp4
   assert.equal(api.sniffImageMimeFromBytes(ftyp('isom')), '');
 });
 
-test('library migration keeps localStorage copies when chrome.storage write fails', async () => {
-  const legacyMap = new Map([['xhs-enhanced:library-base-url', 'http://legacy:9000'], ['xhs-enhanced:library-username', 'legacy-user']]);
+test('legacy userscript preference keys migrate from localStorage into extension storage', async () => {
+  const store = {};
+  const legacy = new Map([['xhs-enhanced:popular-threshold', '250'], ['xhs-enhanced:focus-popular', '1']]);
   const localStorageMock = {
-    getItem: key => (legacyMap.has(key) ? legacyMap.get(key) : null),
-    setItem: (key, value) => legacyMap.set(key, String(value)),
-    removeItem: key => legacyMap.delete(key)
+    getItem: key => (legacy.has(key) ? legacy.get(key) : null),
+    setItem: (key, value) => legacy.set(key, String(value)),
+    removeItem: key => legacy.delete(key)
   };
   const extras = {
     chrome: {
       storage: {
+        onChanged: { addListener() {} },
         local: {
           async get() { return {}; },
-          async set() { throw new Error('quota exceeded'); },
-          async remove() { throw new Error('quota exceeded'); }
+          async set(patch) { Object.assign(store, patch); },
+          async remove() {}
         }
       }
     }
@@ -703,11 +580,51 @@ test('library migration keeps localStorage copies when chrome.storage write fail
   const ctx = load('/user/profile/abc', true, localStorageMock, extras);
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setImmediate(resolve));
-  // Failed write: legacy keys must still be readable from localStorage.
-  assert.equal(legacyMap.get('xhs-enhanced:library-base-url'), 'http://legacy:9000');
-  assert.equal(legacyMap.get('xhs-enhanced:library-username'), 'legacy-user');
-  // …and the library config falls back to localStorage values.
-  const cfg = ctx.__XHS_ENHANCED_TEST_API__.readLibraryConfig();
-  assert.equal(cfg.baseUrl, 'http://legacy:9000');
-  assert.equal(cfg.username, 'legacy-user');
+  assert.equal(store['xhs-enhanced:popular-threshold'], '250', 'threshold migrated into chrome.storage');
+  assert.equal(store['xhs-enhanced:focus-popular'], '1', 'focus flag migrated into chrome.storage');
+  assert.equal(ctx.__XHS_ENHANCED_TEST_API__.getThreshold(), 250, 'migrated threshold applied');
+  assert.equal(legacy.size, 0, 'legacy localStorage copies dropped after persisting');
+});
+
+test('leftovers of the removed content-library feature are purged from storage', async () => {
+  const store = {
+    'xhs-enhanced:library-base-url': 'http://127.0.0.1:8000',
+    'xhs-enhanced:library-username': 'tester',
+    'xhs-enhanced:library-account-id': '7',
+    'xhs-enhanced:library-password': 'secret123',
+    'xhs-enhanced:library-refresh-token': 'refresh-xyz',
+    'xhs-enhanced:popular-threshold': '250'
+  };
+  const legacy = new Map([['xhs-enhanced:library-password', 'secret123'], ['xhs-enhanced:library-refresh-token', 'refresh-xyz']]);
+  const localStorageMock = {
+    getItem: key => (legacy.has(key) ? legacy.get(key) : null),
+    setItem: (key, value) => legacy.set(key, String(value)),
+    removeItem: key => legacy.delete(key)
+  };
+  const removed = [];
+  const extras = {
+    chrome: {
+      storage: {
+        onChanged: { addListener() {} },
+        local: {
+          async get(keys) {
+            const wanted = Array.isArray(keys) ? keys : [keys];
+            const out = {};
+            for (const key of wanted) if (Object.prototype.hasOwnProperty.call(store, key)) out[key] = store[key];
+            return out;
+          },
+          async set() {},
+          async remove(keys) { for (const key of [].concat(keys)) { delete store[key]; removed.push(key); } }
+        }
+      }
+    }
+  };
+  const ctx = load('/user/profile/abc', true, localStorageMock, extras);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  for (const key of ['xhs-enhanced:library-base-url', 'xhs-enhanced:library-username', 'xhs-enhanced:library-account-id', 'xhs-enhanced:library-password', 'xhs-enhanced:library-refresh-token']) {
+    assert(!Object.prototype.hasOwnProperty.call(store, key), `${key} removed from chrome.storage`);
+    assert(!legacy.has(key), `${key} removed from localStorage`);
+  }
+  assert.equal(ctx.__XHS_ENHANCED_TEST_API__.getThreshold(), 250, 'non-library preferences untouched');
 });

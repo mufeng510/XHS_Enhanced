@@ -9,11 +9,6 @@
     return null;
   }
 
-  // src/lib/text.js
-  function normalizeSpace(value) {
-    return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
-  }
-
   // src/lib/remote.js
   var FETCH_MESSAGE = "xhs-enhanced:fetch";
   async function sendToBackground(request) {
@@ -58,6 +53,11 @@
     const bytes = typeof response.base64 === "string" ? base64ToBytes(response.base64) : null;
     if (!bytes) return { ok: false, status: Number(response.status) || 0, bytes: null, error: "decode" };
     return { ok: true, status: Number(response.status) || 0, bytes, contentType: response.contentType || "" };
+  }
+
+  // src/lib/text.js
+  function normalizeSpace(value) {
+    return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
   }
 
   // src/lib/zip.js

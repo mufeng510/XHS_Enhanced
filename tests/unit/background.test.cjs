@@ -64,7 +64,7 @@ test('rejects non-http(s) urls without fetching', async () => {
   assert.equal(fetched, false);
 });
 
-test('static CDN hosts bypass the optional-permission gate', async () => {
+test('static CDN hosts bypass the permission gate', async () => {
   const calls = [];
   const listener = loadBackground({
     permissions: {},
@@ -98,7 +98,7 @@ test('static host pattern does not admit lookalike domains', async () => {
   assert.equal(calls.length, 0);
 });
 
-test('non-static hosts require a granted optional permission', async () => {
+test('non-static hosts require a granted permission', async () => {
   const listener = loadBackground({
     permissions: { 'http://192.168.1.10:8000/*': false },
     fetchImpl() { throw new Error('must not fetch without permission'); }
@@ -108,7 +108,7 @@ test('non-static hosts require a granted optional permission', async () => {
   assert.equal(res.error, 'permission');
 });
 
-test('granted optional permission lets the library server through', async () => {
+test('granted permission lets a non-static host through', async () => {
   const listener = loadBackground({
     permissions: { 'http://192.168.1.10:8000/*': true },
     fetchImpl(url, init) {
