@@ -18,6 +18,8 @@ import {
 const ROOT = getRootSafe();
 const PANEL_ID = 'xhs-enhanced-listing-progress';
 const ABORT_ID = 'xhs-enhanced-listing-abort';
+const MINIMIZE_ID = 'xhs-enhanced-listing-minimize';
+const CLOSE_ID = 'xhs-enhanced-listing-close';
 
 const MAIN_PREFIX = 'Z主图_';
 const DETAIL_PREFIX = 'D详情图_';
@@ -144,18 +146,45 @@ function ensurePanel() {
     + 'border-radius:10px;background:rgba(24,24,28,.94);color:#fff;box-shadow:0 4px 18px rgba(0,0,0,.35);'
     + 'font:12px/1.5 system-ui,sans-serif';
   panel.setAttribute('style', style);
+  // 标题栏：标题 + 缩小/展开 + 关闭。面板只是覆盖层，不影响上架流程本身。
+  const header = d.createElement('div');
+  header.setAttribute('style', 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px');
   const title = d.createElement('div');
   title.textContent = '小红书增强 · 自动上架';
-  title.setAttribute('style', 'font-weight:700;margin-bottom:4px');
-  panel.appendChild(title);
+  title.setAttribute('style', 'font-weight:700;white-space:nowrap');
+  header.appendChild(title);
+  const btnStyle = 'border:1px solid rgba(255,255,255,.35);border-radius:6px;background:transparent;color:#fff;'
+    + 'padding:0;width:22px;height:22px;line-height:1;cursor:pointer;font-size:13px';
+  const controls = d.createElement('span');
+  controls.setAttribute('style', 'display:flex;gap:6px;flex:0 0 auto');
+  const minBtn = d.createElement('button');
+  minBtn.type = 'button';
+  minBtn.id = MINIMIZE_ID;
+  minBtn.title = '缩小';
+  minBtn.setAttribute('aria-label', '缩小');
+  minBtn.textContent = '−';
+  minBtn.setAttribute('style', btnStyle);
+  const closeBtn = d.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.id = CLOSE_ID;
+  closeBtn.title = '关闭';
+  closeBtn.setAttribute('aria-label', '关闭');
+  closeBtn.textContent = '×';
+  closeBtn.setAttribute('style', btnStyle);
+  controls.appendChild(minBtn);
+  controls.appendChild(closeBtn);
+  header.appendChild(controls);
+  panel.appendChild(header);
+  const body = d.createElement('div');
+  body.setAttribute('data-role', 'body');
   const status = d.createElement('div');
   status.setAttribute('data-role', 'status');
   status.textContent = '准备中…';
-  panel.appendChild(status);
+  body.appendChild(status);
   const log = d.createElement('div');
   log.setAttribute('data-role', 'log');
   log.setAttribute('style', 'max-height:120px;overflow:auto;margin-top:6px;opacity:.8');
-  panel.appendChild(log);
+  body.appendChild(log);
   const abort = d.createElement('button');
   abort.type = 'button';
   abort.id = ABORT_ID;
@@ -167,7 +196,23 @@ function ensurePanel() {
     await writeStore(stateStore(), LISTING_ABORT_KEY, { stop: true, at: Date.now() });
     setStatus('已中止，不再自动恢复；如需重跑请清理草稿箱/图片空间后重新点一键上架');
   });
-  panel.appendChild(abort);
+  body.appendChild(abort);
+  panel.appendChild(body);
+  let collapsed = false;
+  minBtn.addEventListener('click', () => {
+    collapsed = !collapsed;
+    body.style.display = collapsed ? 'none' : '';
+    minBtn.textContent = collapsed ? '＋' : '−';
+    minBtn.title = collapsed ? '展开' : '缩小';
+    minBtn.setAttribute('aria-label', collapsed ? '展开' : '缩小');
+    panel.style.width = collapsed ? 'auto' : '300px';
+    panel.style.maxWidth = collapsed ? '60vw' : '';
+  });
+  closeBtn.addEventListener('click', () => {
+    // 只移除覆盖层，不中止流程；上架结束后关掉即可恢复操作。
+    if (panel) panel.remove();
+    panel = null;
+  });
   d.body.appendChild(panel);
 }
 
@@ -682,6 +727,20 @@ async function stepCreate() {
   return 'detail';
 }
 
+function findRemoveControl(field) {
+  // 已知结构：hover 后 body 下渲染 .trigger-opera__item（文案「删除」）。
+  const items = all('.trigger-opera__item').filter(isVisible);
+  const hit = items.find(el => textOf(el) === '删除')
+    || items.find(el => textOf(el).includes('删除'));
+  if (hit) return hit;
+  // 兜底：任意可见且文案/aria 含「删除/移除/delete」的轻量控件，排除我们面板。
+  return all('button, [role="button"], li, span', doc().body)
+    .filter(el => isVisible(el) && !el.closest('#' + PANEL_ID))
+    .find(el => el.children.length <= 1 && (
+      textOf(el) === '删除' || textOf(el) === '移除'
+      || /删除|移除|delete/i.test(el.getAttribute('aria-label') || ''))) || null;
+}
+
 async function deleteAllDetailImages() {
   const field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 60000);
   if (!field) throw new Error('找不到详情页图片区域');
@@ -697,12 +756,18 @@ async function deleteAllDetailImages() {
     const cards = all('.upload-trigger', field).filter(card => card.querySelector('img'));
     if (!cards.length) break;
     // 删除控件是 hover 后才渲染的 popover；合成 hover 事件不生效，必须可信 mouseMoved。
-    await trustedHover(cards[0]);
-    await delay(300);
-    // 删除控件是 hover 后在 body 下临时渲染的 d-popover，不在字段容器内部，
-    // 必须全局找可见的删除项。
-    const remove = all('.trigger-opera__item')
-      .find(el => textOf(el) === '删除' && isVisible(el));
+    // 多次重试 + 合成事件兜底，提升不同页面版本下 hover 出控件的稳定性。
+    let remove = null;
+    for (let attempt = 0; attempt < 5 && !remove; attempt += 1) {
+      await trustedHover(cards[0]);
+      try {
+        cards[0].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+        cards[0].dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+      } catch (_) { /* ignore */ }
+      await delay(300);
+      // 删除控件是 hover 后在 body 下临时渲染的 d-popover，不在字段容器内部。
+      remove = findRemoveControl(field);
+    }
     if (!remove) {
       appendLog('详情图删除控件未出现，停止删除');
       break;

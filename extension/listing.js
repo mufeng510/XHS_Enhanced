@@ -386,6 +386,8 @@
   var ROOT = getRootSafe();
   var PANEL_ID = "xhs-enhanced-listing-progress";
   var ABORT_ID = "xhs-enhanced-listing-abort";
+  var MINIMIZE_ID = "xhs-enhanced-listing-minimize";
+  var CLOSE_ID = "xhs-enhanced-listing-close";
   var MAIN_PREFIX = "Z主图_";
   var DETAIL_PREFIX = "D详情图_";
   var SKU_PREFIX = "S规格图_";
@@ -494,18 +496,43 @@
     panel.setAttribute("role", "status");
     const style = "position:fixed;right:16px;bottom:16px;z-index:2147483647;width:300px;padding:10px 12px;border-radius:10px;background:rgba(24,24,28,.94);color:#fff;box-shadow:0 4px 18px rgba(0,0,0,.35);font:12px/1.5 system-ui,sans-serif";
     panel.setAttribute("style", style);
+    const header = d.createElement("div");
+    header.setAttribute("style", "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px");
     const title = d.createElement("div");
     title.textContent = "小红书增强 · 自动上架";
-    title.setAttribute("style", "font-weight:700;margin-bottom:4px");
-    panel.appendChild(title);
+    title.setAttribute("style", "font-weight:700;white-space:nowrap");
+    header.appendChild(title);
+    const btnStyle = "border:1px solid rgba(255,255,255,.35);border-radius:6px;background:transparent;color:#fff;padding:0;width:22px;height:22px;line-height:1;cursor:pointer;font-size:13px";
+    const controls = d.createElement("span");
+    controls.setAttribute("style", "display:flex;gap:6px;flex:0 0 auto");
+    const minBtn = d.createElement("button");
+    minBtn.type = "button";
+    minBtn.id = MINIMIZE_ID;
+    minBtn.title = "缩小";
+    minBtn.setAttribute("aria-label", "缩小");
+    minBtn.textContent = "−";
+    minBtn.setAttribute("style", btnStyle);
+    const closeBtn = d.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.id = CLOSE_ID;
+    closeBtn.title = "关闭";
+    closeBtn.setAttribute("aria-label", "关闭");
+    closeBtn.textContent = "×";
+    closeBtn.setAttribute("style", btnStyle);
+    controls.appendChild(minBtn);
+    controls.appendChild(closeBtn);
+    header.appendChild(controls);
+    panel.appendChild(header);
+    const body = d.createElement("div");
+    body.setAttribute("data-role", "body");
     const status = d.createElement("div");
     status.setAttribute("data-role", "status");
     status.textContent = "准备中…";
-    panel.appendChild(status);
+    body.appendChild(status);
     const log = d.createElement("div");
     log.setAttribute("data-role", "log");
     log.setAttribute("style", "max-height:120px;overflow:auto;margin-top:6px;opacity:.8");
-    panel.appendChild(log);
+    body.appendChild(log);
     const abort = d.createElement("button");
     abort.type = "button";
     abort.id = ABORT_ID;
@@ -516,7 +543,22 @@
       await writeStore(stateStore(), LISTING_ABORT_KEY, { stop: true, at: Date.now() });
       setStatus("已中止，不再自动恢复；如需重跑请清理草稿箱/图片空间后重新点一键上架");
     });
-    panel.appendChild(abort);
+    body.appendChild(abort);
+    panel.appendChild(body);
+    let collapsed = false;
+    minBtn.addEventListener("click", () => {
+      collapsed = !collapsed;
+      body.style.display = collapsed ? "none" : "";
+      minBtn.textContent = collapsed ? "＋" : "−";
+      minBtn.title = collapsed ? "展开" : "缩小";
+      minBtn.setAttribute("aria-label", collapsed ? "展开" : "缩小");
+      panel.style.width = collapsed ? "auto" : "300px";
+      panel.style.maxWidth = collapsed ? "60vw" : "";
+    });
+    closeBtn.addEventListener("click", () => {
+      if (panel) panel.remove();
+      panel = null;
+    });
     d.body.appendChild(panel);
   }
   function all(selector, root) {
@@ -987,6 +1029,12 @@
     setStatus("已提交第一步，正在处理图文信息…");
     return "detail";
   }
+  function findRemoveControl(field) {
+    const items = all(".trigger-opera__item").filter(isVisible);
+    const hit = items.find((el) => textOf(el) === "删除") || items.find((el) => textOf(el).includes("删除"));
+    if (hit) return hit;
+    return all('button, [role="button"], li, span', doc().body).filter((el) => isVisible(el) && !el.closest("#" + PANEL_ID)).find((el) => el.children.length <= 1 && (textOf(el) === "删除" || textOf(el) === "移除" || /删除|移除|delete/i.test(el.getAttribute("aria-label") || ""))) || null;
+  }
   async function deleteAllDetailImages() {
     const field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 6e4);
     if (!field) throw new Error("找不到详情页图片区域");
@@ -998,9 +1046,17 @@
     while (guard++ < 60) {
       const cards = all(".upload-trigger", field).filter((card) => card.querySelector("img"));
       if (!cards.length) break;
-      await trustedHover(cards[0]);
-      await delay(300);
-      const remove = all(".trigger-opera__item").find((el) => textOf(el) === "删除" && isVisible(el));
+      let remove = null;
+      for (let attempt = 0; attempt < 5 && !remove; attempt += 1) {
+        await trustedHover(cards[0]);
+        try {
+          cards[0].dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+          cards[0].dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
+        } catch (_) {
+        }
+        await delay(300);
+        remove = findRemoveControl(field);
+      }
       if (!remove) {
         appendLog("详情图删除控件未出现，停止删除");
         break;
