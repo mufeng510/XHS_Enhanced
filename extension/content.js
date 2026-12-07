@@ -3090,7 +3090,6 @@
   var COVER_IMAGE_SELECTORS = 'img.cover,img[src*="sns-img"],img[src*="xhscdn"],picture img,article img,section.note-item img,.note-item img';
   var COPY_STATUS_ID = "xhs-enhanced-copy-status";
   var SETTINGS_BUTTON_ID = "xhs-enhanced-settings";
-  var SETTINGS_BUTTON_TEXT = "⚙ 设置";
   var BATCH_BAR_ID = "xhs-enhanced-batch-bar";
   var BATCH_COUNT_ID = "xhs-enhanced-batch-count";
   var BATCH_SELECT_LOADED_ID = "xhs-enhanced-batch-select-loaded";
@@ -3316,18 +3315,6 @@
       downloadCoverInFlight = false;
       showCopyStatus(hasPrivilegedChannel() ? DOWNLOAD_COVER_FAIL : DOWNLOAD_COVER_AUTH_FAIL);
     });
-  }
-  function openSettings() {
-    const chrome = ROOT2.chrome;
-    try {
-      if (chrome && chrome.runtime && typeof chrome.runtime.openOptionsPage === "function") {
-        chrome.runtime.openOptionsPage();
-        return true;
-      }
-    } catch (_) {
-    }
-    showCopyStatus('请在扩展详情页打开"选项"');
-    return false;
   }
   function subscribePreferenceChanges() {
     const chromeObj = ROOT2.chrome;
@@ -3991,7 +3978,7 @@
       #${JUMP_PREV_BUTTON_ID},#${JUMP_BUTTON_ID},#${FOCUS_TOGGLE_ID}{border:0;border-radius:999px;padding:9px 15px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.22);cursor:pointer;transition:background .15s ease,color .15s ease,opacity .15s ease}
       #${JUMP_PREV_BUTTON_ID},#${JUMP_BUTTON_ID}{background:#ff2442;color:#fff}
       #${JUMP_PREV_BUTTON_ID}:hover,#${JUMP_BUTTON_ID}:hover{background:#e61e3c}
-      #${JUMP_PREV_BUTTON_ID}:focus-visible,#${JUMP_BUTTON_ID}:focus-visible,#${FOCUS_TOGGLE_ID}:focus-visible,#${SETTINGS_BUTTON_ID}:focus-visible{outline:2px solid #fff;outline-offset:2px}
+      #${JUMP_PREV_BUTTON_ID}:focus-visible,#${JUMP_BUTTON_ID}:focus-visible,#${FOCUS_TOGGLE_ID}:focus-visible{outline:2px solid #fff;outline-offset:2px}
       #${FOCUS_TOGGLE_ID}{background:rgba(30,30,30,.88);color:#fff}
       #${FOCUS_TOGGLE_ID}:hover{background:rgba(15,15,15,.98)}
       #${FOCUS_TOGGLE_ID}[aria-pressed="true"]{background:#ff2442;color:#fff}
@@ -3999,8 +3986,6 @@
       .${DIMMED_CLASS}:hover{filter:none;opacity:1}
       #${JUMP_STATUS_ID}{position:fixed;top:136px;right:24px;z-index:2147483646;max-width:260px;padding:9px 13px;border-radius:8px;background:rgba(30,30,30,.92);color:#fff;font:13px/1.5 system-ui,sans-serif;pointer-events:none}
       #${COPY_STATUS_ID}{position:fixed;top:182px;right:24px;z-index:2147483646;max-width:260px;padding:9px 13px;border-radius:8px;background:rgba(30,30,30,.92);color:#fff;font:13px/1.5 system-ui,sans-serif;pointer-events:none}
-      #${SETTINGS_BUTTON_ID}{position:fixed;bottom:24px;right:24px;z-index:2147483646;border:0;border-radius:999px;padding:9px 16px;background:rgba(30,30,30,.88);color:#fff;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 4px 14px rgba(0,0,0,.2);cursor:pointer}
-      #${SETTINGS_BUTTON_ID}:hover{background:rgba(15,15,15,.98)}
       .${CARD_ACTIONS_CLASS}{position:absolute;top:6px;left:6px;z-index:2147483640;display:flex;gap:4px;opacity:0;transition:opacity .15s ease;pointer-events:none}
       .xhs-enhanced-card--popular .${CARD_ACTIONS_CLASS},.note-item:hover .${CARD_ACTIONS_CLASS},section.note-item:hover .${CARD_ACTIONS_CLASS},article.note-item:hover .${CARD_ACTIONS_CLASS}{opacity:1;pointer-events:auto}
       [data-note-card],article.note-item,section.note-item,.note-item{position:relative}
@@ -4219,36 +4204,11 @@
     jumpPrevButton = null;
     focusToggle = null;
   }
-  var settingsButton = null;
   var preferenceChangeHandler = null;
-  function ensureSettingsButton() {
-    if (!ROOT2.document || !ROOT2.document.body) return;
-    let button = settingsButton && settingsButton.isConnected ? settingsButton : ROOT2.document.getElementById(SETTINGS_BUTTON_ID);
-    if (!button) {
-      button = ROOT2.document.createElement("button");
-      button.id = SETTINGS_BUTTON_ID;
-      button.type = "button";
-      button.textContent = SETTINGS_BUTTON_TEXT;
-      button.setAttribute("aria-label", "打开扩展选项页（热门阈值设置）");
-      button.setAttribute("title", "扩展选项：热门阈值");
-      button.addEventListener("click", openSettings);
-      ROOT2.document.body.appendChild(button);
-    }
-    settingsButton = button;
-  }
   function removeSettingsButton() {
-    const button = settingsButton && settingsButton.isConnected ? settingsButton : ROOT2.document && ROOT2.document.getElementById(SETTINGS_BUTTON_ID);
+    if (!ROOT2.document) return;
+    const button = ROOT2.document.getElementById(SETTINGS_BUTTON_ID);
     if (button) button.remove();
-    settingsButton = null;
-  }
-  function syncSettingsUi() {
-    if (!ROOT2.document || !ROOT2.document.body) return;
-    const route = getCurrentRoute();
-    if (isDetailRoute(route) || isTargetRoute(route)) {
-      ensureSettingsButton();
-      return;
-    }
-    removeSettingsButton();
   }
   function syncJumpUi() {
     if (isTargetRoute(getCurrentRoute())) {
@@ -4262,7 +4222,7 @@
     if (destroyed || !ROOT2.document) return;
     counters.batches += 1;
     syncJumpUi();
-    syncSettingsUi();
+    removeSettingsButton();
     syncBatchBar();
     syncGoodsPanel(getCurrentRoute());
     const url = ROOT2.location ? ROOT2.location.href : getCurrentRoute();
@@ -4394,7 +4354,7 @@
     lastUrl = "";
     scan(ROOT2.document);
     syncJumpUi();
-    syncSettingsUi();
+    removeSettingsButton();
     syncBatchBar();
     syncGoodsPanel(getCurrentRoute());
     selection.hydrate().then(() => {

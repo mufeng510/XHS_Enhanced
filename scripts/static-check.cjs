@@ -81,7 +81,7 @@ const content = read('extension/content.js');
 for (const required of [
   'xhs-enhanced-jump-next', 'xhs-enhanced-jump-prev', 'xhs-enhanced-focus-toggle',
   'xhs-enhanced-card--dimmed', 'xhs-enhanced-jump-status', 'xhs-enhanced-copy-status',
-  'xhs-enhanced-settings', 'xhs-enhanced-card--popular', 'xhs-enhanced-like--popular',
+  'xhs-enhanced-card--popular', 'xhs-enhanced-like--popular',
   'xhs-enhanced-goods-panel', 'xhs-enhanced-goods-scan', 'xhs-enhanced-goods-download',
   'xhs-enhanced-goods-format', 'xhs-enhanced-goods-count', 'xhs-enhanced-goods-status',
   'xhs-enhanced-goods-compress-main', 'xhs-enhanced-goods-sku', 'xhs-enhanced-goods-auto-list'

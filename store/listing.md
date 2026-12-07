@@ -51,6 +51,6 @@ English (optional): Highlight trending notes on Xiaohongshu web, batch-download 
 
 ## 截图与宣传图
 
-- `screenshot-1280x800.png`：首页 feed 生效示意（红色描边为热门笔记、卡片操作按钮、批量勾选复选框、底部批量栏（已选/全选已加载/连续勾选/范围/下载已选）、跳转按钮、右下角「⚙ 设置」入口）
+- `screenshot-1280x800.png`：首页 feed 生效示意（红色描边为热门笔记、卡片操作按钮、批量勾选复选框、底部批量栏（已选/全选已加载/连续勾选/范围/下载已选）、跳转按钮、扩展工具栏设置入口）
 - `promo-440x280.png`：商店宣传小图
 - 图标：`extension/icons/icon128.png`（16/32/48/128 同源）

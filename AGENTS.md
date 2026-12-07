@@ -34,7 +34,7 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - **v2.4.0（2026-11-17，已审核通过 ✅）**：用户要求直接发布 2.4.0（取消 2.3.0：其 GitHub Release/tag 已删除）。workflow 上传成功（operation 880640e6…）→ 提交审核成功（operation d2053424…），zip 已附到 v2.4.0 Release。发布后 Edge 侧不再出现之前的 `InProgressSubmission` / 通用 `An error occurred while performing the operation`（此前 2.3.0 两次 publish op 均 generic failure，用户在 Partner Center 取消 2.2.0 审核中提交后消失，未再复现）。
 - **v2.2.0 发布（2026-11-14，已提交 Edge 审核）**：Release + workflow 全链路跑通至 Edge API。踩坑记录：(1) **HTTP 401** = API key 过期（用户已重新生成）；(2) **HTTP 403 `Client ID is Invalid`** = Client ID 贴错（2026-08 微软侧也有同名 service-side bug，edge-developer#3905）；(3) 轮询接口实际返回 **HTTP 202 + 操作 JSON**（不是文档里的 200）——`scripts/edge-publish.cjs` 已同时接受 200/202 且打印原因短语；(4) `gh run rerun` 复跑的 workflow 用的是**触发 commit 上的旧脚本**，改进后的脚本需用 `gh workflow run release-edge.yml --ref master -f dry_run=false` 才能带上。最终 upload/publish 两个操作均 Succeeded（dispatch run 43608953297），zip 附在 v2.2.0 Release（后被删除，由 v2.3.0 接替）。
 
-- **设置入口（2.3.0）**：扩展 `action` 无 `default_popup`，`background` 注册 `chrome.action.onClicked` → `chrome.runtime.openOptionsPage()`（toolbar 左键直开选项页，static-check 断言 `default_popup` 不得出现）；options.html `open_in_tab: true`，复用同一页；内容脚本“⚙ 设置”按钮走同一 `openOptionsPage()` 路径。
+- **设置入口（2.3.0）**：扩展 `action` 无 `default_popup`，`background` 注册 `chrome.action.onClicked` → `chrome.runtime.openOptionsPage()`（toolbar 左键直开选项页，static-check 断言 `default_popup` 不得出现）；options.html `open_in_tab: true`，复用同一页；**内容脚本不再注入“⚙ 设置”悬浮按钮**（2026-12-07 用户要求移除；设置改走工具栏 icon 或 `chrome://extensions → 选项`；遗留 `xhs-enhanced-settings` 会被 `removeSettingsButton()` 清理）。
 
 ## 商品详情页高清图下载（M3，2026-11-14 实测）
 
@@ -98,7 +98,7 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
 - **Referer**：CDN 要 Referer，但 fetch 无法设置（被拒/被丢）→ 用 `declarativeNetRequest` 规则（`rules.json`）为这两个域名注入 `Referer: https://www.xiaohongshu.com/`。**该规则对全浏览器生效**（仅这两个主机、仅改 referer），文案必须如实说明（store/permissions.md 已说明）。当前用 `declarativeNetRequestWithHostAccess` 避免安装警告。已实测 SW fetch 会被 DNR 改写（含 WithHostAccess）。
 - **__INITIAL_STATE__**：isolated world 不可见，从内联 `<script>` 文本 JSON.parse（balanced scan，`undefined`→null 降级），失败回退脚本文本正则。
 - **chrome.storage 跨上下文**：content script 启动时 `ready` 一次性 hydrate 出同步缓存；`chrome.storage.onChanged` 实时合并（选项页写入后所有已打开页面即时生效）。content script 还有一层 `subscribePreferenceChanges`：THRESHOLD/FOCUS 键变化时直接 `scan()` 重渲染（实测：选项页改阈值、所有已打开页面立即重算高亮/虚化）。
-- **阈值/只显示热门**：存在 `chrome.storage.local`（THRESHOLD_KEY / FOCUS_KEY），options 页可见可写，页面没有阈值浮层；按钮只剩 `⚙ 设置`（`xhs-enhanced-settings`）打开 options 页。legacy localStorage 旧键首启自动迁移。
+- **阈值/只显示热门**：存在 `chrome.storage.local`（THRESHOLD_KEY / FOCUS_KEY），options 页可见可写，页面没有阈值浮层；不再注入页面 `⚙ 设置` 悬浮按钮；设置入口在扩展工具栏 icon / `chrome://extensions → 选项`。legacy localStorage 旧键首启自动迁移。
 - **options 页偏好即时保存（2026-11-17 修复）**：增强设置（阈值）与批量下载（组织方式）两个卡片的控件 `change` 事件直接落盘（`#popular-threshold`/`#batch-layout-*`），此前没有 change 监听器，切换后不落盘、下次打开页面回到默认值，且 hint 文案说了“立即生效”却做不持久化，用户报告“改了设置又变回默认”。两卡现在各自有 `.status` 即时回执。
 - **SPA 路由**：isolated world 无法 hook 页面 `history.pushState`；依赖（a）MutationObserver 内容根、（b）flush() 里 `location.href` 对比、（c）popstate/hashchange/visibilitychange。增删/替换 DOM 后必须 schedule 才检测。
 - **后台标签页的 rAF 被暂停**：headless/隐藏 tab 中 rAF 不触发，flush 永远等不到回调 → `schedule()` 对 `visibilityState === 'hidden'` 额外挂 `setTimeout(run, 150)` 兜底（visible tab 保持纯 rAF，harness 的 mock-rAF 计数不变）。

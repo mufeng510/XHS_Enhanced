@@ -181,11 +181,7 @@
     api.setTestRoute('/user/profile/abc');
     await useFixture('profile-source', '#profile-fixture');
     api.scan(); await checkpoint();
-    const toggle = settingsButton();
-    assert(toggle && toggle.textContent === '⚙ 设置', 'settings button present on target route');
-    const optionsBefore = globalThis.__XHSE_OPEN_OPTIONS__ || 0;
-    toggle.click(); await checkpoint();
-    assert((globalThis.__XHSE_OPEN_OPTIONS__ || 0) === optionsBefore + 1, 'settings button opens the extension options page');
+    assert(!settingsButton(), 'no injected settings button on target route');
     // No save-to-library UI remains.
     assert(!document.querySelector('.xhs-enhanced-save-library'), 'no save-to-library card button');
     assert(!document.getElementById('xhs-enhanced-library-page'), 'no floating library save button');
