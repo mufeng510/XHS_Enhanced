@@ -28,6 +28,7 @@ npm run package                # 产出 dist/xhs-enhanced-extension-v<manifest �
   - 发布 = 提交到 Edge 审核队列（非立即上线）。Chrome Web Store 无对应自动化（未配置 Chrome Web Store API 凭据），仍需手动上传。
   - `scripts/edge-publish.cjs` 零依赖（Node ≥18 fetch），密钥只从环境变量读、绝不打印；上传/发布两阶段分别轮询（5s 间隔，10 分钟超时），任一失败非 0 退出。
 - 发布清单见 `store/checklist.md`；Edge 首次上架必须手动（API 只能更新已发布的商品），之后更新走上述流程。
+- **v2.10.0（2026-12-13，已提交 Edge 审核 ✅）**：上架增强（详情图 5MB 上限、图片空间按月归档、共用详情图、默认详情图删除滚动修复、上传失败自动重试）+ 保画质压缩。workflow 上传成功（operation 85a29f72…）→ 提交审核成功（operation bdf32f8c…，submission 1152921505702695589），zip 附于 v2.10.0 Release。
 - **v2.7.0（2026-11-22，已提交 Edge 审核 ✅）**：压缩质量阶梯改为近无损起步（0.98→…→0.45），拼接改为无损 PNG 输出（见下条）。用户取消了 v2.6.0 审核后发布；workflow 上传成功（operation c681e282…）→ 提交审核成功（operation ec7f9be4…），zip 附于 v2.7.0 Release。
 - **v2.6.0（2026-11-22，提交后被用户取消审核 ❌）**：SKU 规格图导出 + 详情图切片拼接 + SKU 图 3MB 压缩（见下条）。workflow 上传成功（operation 54bbd2e8…）→ 提交审核成功（operation f4452cd9…），zip 附于 v2.6.0 Release；随后用户在 Partner Center 取消审核，改发 v2.7.0（GitHub Release/tag 保留作历史记录）。
 - **v2.5.0（2026-11-18，已提交 Edge 审核 ✅，2.4.0 已过审）**：v2.5.0 = 主图 3MB 压缩开关（见上条）。workflow 上传成功（operation e4194410…）→ 提交审核成功（operation 70e96dc5…），zip 附于 v2.5.0 Release。
