@@ -113,9 +113,13 @@ function canvasToJpegBlob(canvas, quality) {
   return canvasToBlob(canvas, 'image/jpeg', quality);
 }
 
-// Re-encode to JPEG with the download feature's exact quality ladder, then
-// shrink dimensions as a last resort, until the blob fits 3MB.
-export async function compressGoodsImageToLimit(bytes, root = null) {
+// 重新编码直到不超过 limit（默认 3MiB），尽量保画质：
+//  - 源是 PNG 时先试无损 PNG（放得下就完全不损失颜色与细节）；
+//  - 否则从 0.98 的高画质 JPEG 阶梯往下试；
+//  - 只有质量阶梯全部超限才缩尺寸（高质量插值）。
+// JPEG 编码前铺白底：透明像素直接编码会变黑，看起来就是「颜色失真」。
+export async function compressGoodsImageToLimit(bytes, root = null, limit = GOODS_COMPRESS_MAX_BYTES) {
+  const maxBytes = Number(limit) > 0 ? Number(limit) : GOODS_COMPRESS_MAX_BYTES;
   const source = await createImageBitmapSafe(bytes, root);
   if (!source) return null;
   const { width, height } = sourceDimensions(source);
@@ -123,6 +127,7 @@ export async function compressGoodsImageToLimit(bytes, root = null) {
     try { if (source.close) source.close(); } catch (_) {}
     return null;
   }
+  const sourceIsPng = bytes && bytes.length ? sniffImageMimeFromBytes(bytes) === 'image/png' : false;
   let bestBlob = null;
   const attempt = async (w, h) => {
     let canvas;
@@ -136,12 +141,29 @@ export async function compressGoodsImageToLimit(bytes, root = null) {
     } catch (_) { return null; }
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
-    try { ctx.drawImage(source, 0, 0, w, h); } catch (_) { return null; }
+    try {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+    } catch (_) { /* ignore */ }
+    if (sourceIsPng) {
+      // 无损优先：不改变任何像素与颜色。
+      try { ctx.drawImage(source, 0, 0, w, h); } catch (_) { return null; }
+      const png = await canvasToBlob(canvas, 'image/png', undefined);
+      if (png) {
+        if (!bestBlob || png.size < bestBlob.size) bestBlob = png;
+        if (png.size <= maxBytes) return png;
+      }
+    }
+    try {
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.drawImage(source, 0, 0, w, h);
+    } catch (_) { return null; }
     for (const quality of JPEG_QUALITY_LADDER) {
       const blob = await canvasToJpegBlob(canvas, quality);
       if (!blob) continue;
       if (!bestBlob || blob.size < bestBlob.size) bestBlob = blob;
-      if (blob.size <= GOODS_COMPRESS_MAX_BYTES) return blob;
+      if (blob.size <= maxBytes) return blob;
     }
     return null;
   };

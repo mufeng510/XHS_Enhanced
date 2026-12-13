@@ -88,15 +88,22 @@
   var GOODS_SECTIONS = Object.freeze(["main", "detail", "sku", "other"]);
   var GOODS_SECTION_LABELS = Object.freeze({ main: "主图", detail: "详情图", sku: "SKU 图", other: "其它" });
   var GOODS_COMPRESS_MAX_BYTES = 3 * 1024 * 1024;
+  var GOODS_DETAIL_COMPRESS_MAX_BYTES = 5 * 1024 * 1024;
   var JPEG_QUALITY_LADDER = Object.freeze([0.98, 0.95, 0.92, 0.88, 0.82, 0.75, 0.65, 0.55, 0.45]);
   var SCALE_DOWN_FACTOR = 0.85;
   var SCALE_DOWN_MIN = 0.35;
-  function shouldCompressGoodsImage(section, byteLength, enabled) {
+  function goodsCompressLimitFor(section) {
+    if (section === "main" || section === "sku") return GOODS_COMPRESS_MAX_BYTES;
+    if (section === "detail") return GOODS_DETAIL_COMPRESS_MAX_BYTES;
+    return 0;
+  }
+  function shouldCompressListingImage(section, byteLength, enabled = true) {
     if (!enabled) return false;
-    if (section !== "main" && section !== "sku") return false;
+    const limit = goodsCompressLimitFor(section);
+    if (!limit) return false;
     const size = Number(byteLength);
     if (!Number.isFinite(size) || size <= 0) return false;
-    return size > GOODS_COMPRESS_MAX_BYTES;
+    return size > limit;
   }
   function scaledDimensions(width, height, factor) {
     const f = Number(factor);
@@ -276,7 +283,8 @@
   function canvasToJpegBlob(canvas, quality) {
     return canvasToBlob(canvas, "image/jpeg", quality);
   }
-  async function compressGoodsImageToLimit(bytes, root = null) {
+  async function compressGoodsImageToLimit(bytes, root = null, limit = GOODS_COMPRESS_MAX_BYTES) {
+    const maxBytes = Number(limit) > 0 ? Number(limit) : GOODS_COMPRESS_MAX_BYTES;
     const source = await createImageBitmapSafe(bytes, root);
     if (!source) return null;
     const { width, height } = sourceDimensions(source);
@@ -287,6 +295,7 @@
       }
       return null;
     }
+    const sourceIsPng = bytes && bytes.length ? sniffImageMimeFromBytes(bytes) === "image/png" : false;
     let bestBlob = null;
     const attempt = async (w, h) => {
       let canvas;
@@ -303,6 +312,25 @@
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
       try {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+      } catch (_) {
+      }
+      if (sourceIsPng) {
+        try {
+          ctx.drawImage(source, 0, 0, w, h);
+        } catch (_) {
+          return null;
+        }
+        const png = await canvasToBlob(canvas, "image/png", void 0);
+        if (png) {
+          if (!bestBlob || png.size < bestBlob.size) bestBlob = png;
+          if (png.size <= maxBytes) return png;
+        }
+      }
+      try {
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, w, h);
         ctx.drawImage(source, 0, 0, w, h);
       } catch (_) {
         return null;
@@ -311,7 +339,7 @@
         const blob2 = await canvasToJpegBlob(canvas, quality);
         if (!blob2) continue;
         if (!bestBlob || blob2.size < bestBlob.size) bestBlob = blob2;
-        if (blob2.size <= GOODS_COMPRESS_MAX_BYTES) return blob2;
+        if (blob2.size <= maxBytes) return blob2;
       }
       return null;
     };
@@ -360,6 +388,10 @@
   function pad2(value) {
     return String(value).padStart(2, "0");
   }
+  function buildMonthFolderName(now) {
+    const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
+    return String(date.getFullYear()) + "-" + pad2(date.getMonth() + 1);
+  }
   function buildFolderName(title, exists, now) {
     const base = sanitizeFileName(title || "", "商品", FOLDER_NAME_MAX);
     if (!exists) return Array.from(base).slice(0, FOLDER_NAME_MAX).join("");
@@ -381,6 +413,17 @@
     if (!value || typeof value !== "object") return false;
     return Array.isArray(value.images) === false && Boolean(value.images && Array.isArray(value.images.main) && Array.isArray(value.images.detail)) && Array.isArray(value.skus) && typeof value.title === "string";
   }
+  function uploadFileStatus(texts, name, batchNames) {
+    const target = String(name || "");
+    if (!target) return null;
+    const names = (Array.isArray(batchNames) && batchNames.length ? batchNames : [target]).map((item) => String(item || "")).filter(Boolean);
+    const rows = (Array.isArray(texts) ? texts : []).map((text) => normalizeSpace(text)).filter((text) => text && text.length <= 400 && /上传成功|失败/.test(text));
+    const hits = rows.filter((text) => text.includes(target) && names.filter((other) => text.includes(other)).length === 1);
+    if (!hits.length) return null;
+    if (hits.some((text) => /上传成功/.test(text) && !/失败/.test(text))) return "ok";
+    if (hits.some((text) => /失败/.test(text))) return "failed";
+    return null;
+  }
 
   // src/content/listing.js
   var ROOT = getRootSafe();
@@ -391,6 +434,7 @@
   var MAIN_PREFIX = "Z主图_";
   var DETAIL_PREFIX = "D详情图_";
   var SKU_PREFIX = "S规格图_";
+  var SHARED_DETAIL_NAME = "共用详情图_01.png";
   var payload = null;
   var state = null;
   var TEST_UNIQUE_FOLDER = true;
@@ -677,6 +721,13 @@
   function currentDialog() {
     return all('[role="dialog"]').find(isVisible) || all(".d-drawer").find(isVisible) || null;
   }
+  function pickerRoot() {
+    const candidates = [
+      ...all('[role="dialog"]').filter(isVisible),
+      ...all(".d-drawer").filter(isVisible)
+    ];
+    return candidates.find((el) => el.querySelector(".d-virtual-tree")) || candidates[0] || null;
+  }
   function pickOption(selectEl, label) {
     if (!selectEl) return Promise.resolve(false);
     return (async () => {
@@ -735,17 +786,20 @@
   function pad22(n) {
     return String(n).padStart(2, "0");
   }
+  async function limitImageBytes(bytes, section) {
+    if (!shouldCompressListingImage(section, bytes.length, true)) return null;
+    const limit = goodsCompressLimitFor(section);
+    const blob = await compressGoodsImageToLimit(bytes, ROOT, limit);
+    if (!blob) return null;
+    const compressed = new Uint8Array(await blob.arrayBuffer());
+    if (!compressed.length || compressed.length > limit) return null;
+    if (blob.type === "image/png") return { bytes: compressed, ext: "png", type: "image/png" };
+    return { bytes: compressed, ext: "jpg", type: "image/jpeg" };
+  }
   async function normalizeForUpload(bytes, contentType, url, section) {
+    const limited = await limitImageBytes(bytes, section);
+    if (limited) return limited;
     const ext = extForImage(bytes, contentType, url, "png", ROOT);
-    if (shouldCompressGoodsImage(section, bytes.length, true)) {
-      const blob = await compressGoodsImageToLimit(bytes, ROOT);
-      if (blob) {
-        const compressed = new Uint8Array(await blob.arrayBuffer());
-        if (compressed.length && compressed.length <= GOODS_COMPRESS_MAX_BYTES) {
-          return { bytes: compressed, ext: "jpg", type: "image/jpeg" };
-        }
-      }
-    }
     const type = ext === "png" ? "image/png" : ext === "jpg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/jpeg";
     return { bytes, ext, type };
   }
@@ -783,31 +837,81 @@
     };
   }
   var UPLOAD_BATCH_SIZE = 4;
-  async function uploadFilesToSite(files, label) {
-    let uploaded = 0;
-    for (let offset = 0; offset < files.length; offset += UPLOAD_BATCH_SIZE) {
-      const batch = files.slice(offset, offset + UPLOAD_BATCH_SIZE);
-      if (offset > 0) {
-        const dialog = await waitFor(() => currentDialog(), 3e4);
-        await clickTextWhenReady("button", "继续添加图片", 6e4, dialog);
-      }
-      const items = batch.map((item) => ({
-        b64: bytesToBase64(item.bytes),
-        name: item.name,
-        type: item.type
-      }));
-      if (!await setFilesInPageWorld(items)) throw new Error("无法注入文件");
-      const expected = uploaded + batch.length;
-      const ok = await waitFor(() => {
-        const dialog = currentDialog();
-        if (!dialog) return false;
-        const match = textOf(dialog).match(/成功上传\s*(\d+)\s*个文件/);
-        return Boolean(match && Number(match[1]) >= expected);
-      }, 18e4, 300);
-      if (!ok) throw new Error(label + " 上传未完成（" + expected + " 张）");
-      uploaded = expected;
+  var UPLOAD_MAX_ATTEMPTS = 3;
+  function uploadRowTexts(dialog) {
+    const rows = [];
+    for (const el of all("*", dialog)) {
+      const text = textOf(el);
+      if (!text || text.length > 400) continue;
+      if (!/上传成功|失败/.test(text)) continue;
+      rows.push(text);
     }
-    return uploaded;
+    return rows;
+  }
+  async function waitForUploadOutcome(batch, label) {
+    const names = batch.map((item) => item.name);
+    const outcome = await waitFor(() => {
+      const dialog = currentDialog();
+      if (!dialog) return null;
+      const rows = uploadRowTexts(dialog);
+      const statuses = names.map((name) => uploadFileStatus(rows, name, names));
+      if (statuses.some((status) => !status)) return null;
+      return { failed: batch.filter((item, index) => statuses[index] === "failed") };
+    }, 18e4, 300);
+    if (!outcome) throw new Error(label + " 上传未完成（" + names.length + " 张）");
+    return outcome;
+  }
+  async function injectFiles(batch) {
+    const items = batch.map((item) => ({
+      b64: bytesToBase64(item.bytes),
+      name: item.name,
+      type: item.type
+    }));
+    if (!await setFilesInPageWorld(items)) throw new Error("无法注入文件");
+  }
+  async function openUploadDialog(folderName) {
+    if (folderName) await enterSpaceFolder(folderPath(folderName));
+    await clickTextWhenReady("button", "上传本地图片", 6e4);
+    const dialog = await waitFor(() => currentDialog(), 3e4);
+    if (!dialog) throw new Error("上传窗口未出现");
+  }
+  async function continueUploadDialog(folderName) {
+    const dialog = currentDialog();
+    if (!dialog) return openUploadDialog(folderName);
+    const more = await waitFor(() => findByText("button", "继续添加图片", dialog), 3e4);
+    if (!more) throw new Error("上传窗口没有「继续添加图片」");
+    clickElement(more);
+    await delay(600);
+  }
+  async function reopenUploadDialog(folderName) {
+    closeUploadDialog();
+    await delay(800);
+    await openUploadDialog(folderName);
+  }
+  async function uploadFilesToSite(files, label, folderName) {
+    let offset = 0;
+    let first = true;
+    while (offset < files.length) {
+      const batch = files.slice(offset, offset + UPLOAD_BATCH_SIZE);
+      offset += batch.length;
+      if (!first) await continueUploadDialog(folderName);
+      first = false;
+      let pending = batch;
+      for (let attempt = 1; attempt <= UPLOAD_MAX_ATTEMPTS && pending.length; attempt += 1) {
+        if (attempt > 1) {
+          await reopenUploadDialog(folderName);
+          appendLog(label + " 第 " + attempt + " 次重试 " + pending.length + " 张：" + pending.map((file) => file.name).join("、"));
+          await delay(1e3);
+        }
+        await injectFiles(pending);
+        const outcome = await waitForUploadOutcome(pending, label);
+        pending = outcome.failed;
+      }
+      if (pending.length) {
+        throw new Error(label + " 上传失败：" + pending.map((file) => file.name).join("、"));
+      }
+    }
+    return files.length;
   }
   function closeUploadDialog() {
     const dialog = currentDialog();
@@ -816,7 +920,7 @@
   function folderNames() {
     const names = /* @__PURE__ */ new Set();
     for (const li of all("li")) {
-      const text = textOf(li);
+      const text = ownText(li);
       if (text) names.add(text);
     }
     for (const row of all("table tr")) {
@@ -827,15 +931,96 @@
     }
     return Array.from(names);
   }
+  function ownText(el) {
+    if (!el) return "";
+    try {
+      const clone = el.cloneNode(true);
+      for (const child of clone.querySelectorAll("ul, li")) child.remove();
+      return textOf(clone);
+    } catch (_) {
+      return textOf(el);
+    }
+  }
+  function isRendered(el) {
+    if (!isVisible(el)) return false;
+    try {
+      const rect = el.getBoundingClientRect();
+      const viewport = ROOT && ROOT.innerHeight || 800;
+      return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < viewport;
+    } catch (_) {
+      return false;
+    }
+  }
+  function folderNode(name, root) {
+    const scope = root || doc();
+    const hit = (el) => textOf(el) === name || ownText(el) === name;
+    const matches = [
+      ...all(".d-virtual-tree-node-title", scope),
+      ...all(".d-virtual-tree-node-leaf", scope),
+      ...all("li", scope)
+    ].filter(hit);
+    const rendered = matches.find(isRendered);
+    if (rendered) return rendered;
+    return matches.find((el) => {
+      try {
+        const rect = el.getBoundingClientRect();
+        if (rect.top < -500 || rect.bottom < 0) return false;
+        const view = el.closest && el.closest(".vue-recycle-scroller__item-view");
+        if (view && /-9999/.test(String(getComputedStyle(view).transform || ""))) return false;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }) || null;
+  }
+  function selectedFolderTexts(dialog) {
+    const d = pickerRoot() || dialog;
+    if (!d) return [];
+    return all(".d-virtual-tree-node-selected", d).filter(isRendered).map(textOf);
+  }
+  function folderPath(folderName) {
+    const month = state && state.monthFolderName;
+    return month ? [month, folderName] : [folderName];
+  }
+  async function enterSpaceFolder(names) {
+    for (const name of names) {
+      const folder = await waitFor(() => folderNode(name), 6e4);
+      if (!folder) throw new Error("找不到文件夹：" + name);
+      clickElement(folder);
+      await pace();
+    }
+  }
   function hasDuplicateFolderError() {
     const dialog = currentDialog();
     const text = dialog ? textOf(dialog) : "";
     return /已存在|重复|同名|创建失败/.test(text);
   }
+  async function ensureMonthFolder(name) {
+    const existing = await waitFor(() => folderNode(name), 3e4);
+    if (existing) {
+      clickElement(existing);
+      await pace();
+      return;
+    }
+    await clickTextWhenReady("button", "新建文件夹");
+    const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 3e4);
+    if (!input) throw new Error("新建文件夹弹窗未出现");
+    setInputValue(input, name);
+    await pace();
+    const dialog = currentDialog();
+    if (!clickText("button", "确定", dialog)) throw new Error("无法确认新建文件夹");
+    await delay(1200);
+    const folder = await waitFor(() => folderNode(name), 3e4);
+    if (!folder) throw new Error("无法创建月份文件夹：" + name);
+    clickElement(folder);
+    await pace();
+  }
   async function stepFolder() {
     setStatus("正在创建图片文件夹…");
     paddle();
     const baseTitle = payload.title;
+    const monthName = state && state.monthFolderName || buildMonthFolderName(/* @__PURE__ */ new Date());
+    await ensureMonthFolder(monthName);
     let folderName = TEST_UNIQUE_FOLDER ? buildTestFolderName(baseTitle, /* @__PURE__ */ new Date()) : buildFolderName(baseTitle, folderNames().includes(baseTitle), /* @__PURE__ */ new Date());
     let created = false;
     for (let attempt = 0; attempt < 2 && !created; attempt += 1) {
@@ -858,19 +1043,16 @@
       created = await waitFor(() => folderNames().includes(folderName), 3e4, 200);
     }
     if (!created) throw new Error("无法创建文件夹（可能重名）");
-    await saveState({ step: "upload", folderName });
-    appendLog("文件夹：" + folderName);
+    await saveState({ step: "upload", folderName, monthFolderName: monthName });
+    appendLog("文件夹：" + monthName + "/" + folderName);
     return "upload";
   }
   async function uploadGroup(folderName, urls, prefix, label) {
     if (!urls || !urls.length) return 0;
     setStatus("正在上传" + label + "…");
-    const folder = await waitFor(() => findByText("li", folderName), 6e4);
-    if (!folder) throw new Error("找不到文件夹：" + folderName);
-    clickElement(folder);
-    await pace();
-    await clickTextWhenReady("button", "上传本地图片");
     const section = prefix === SKU_PREFIX ? "sku" : prefix === DETAIL_PREFIX ? "detail" : "main";
+    await enterSpaceFolder(folderPath(folderName));
+    await clickTextWhenReady("button", "上传本地图片");
     const fetched = [];
     for (let i = 0; i < urls.length; i += 1) {
       const file = await fetchFile(urls[i], section);
@@ -892,7 +1074,8 @@
         }
         const merged = await stitchDetailImages(group.map((index) => fetched[index]), ROOT);
         if (merged) {
-          files.push({ bytes: merged.bytes, ext: "png", type: "image/png", width: merged.width, height: merged.height });
+          const limited = await limitImageBytes(merged.bytes, "detail");
+          files.push(limited ? { bytes: limited.bytes, ext: limited.ext, type: limited.type, width: merged.width, height: merged.height } : { bytes: merged.bytes, ext: "png", type: "image/png", width: merged.width, height: merged.height });
           stitched += 1;
         } else {
           for (const index of group) files.push(fetched[index]);
@@ -904,7 +1087,7 @@
       name: prefix + pad22(index + 1) + "." + file.ext
     }));
     appendLog(label + " 待上传 " + files.length + " 张，首张 " + files[0].name + " " + files[0].bytes.length + "B");
-    await uploadFilesToSite(files, label);
+    await uploadFilesToSite(files, label, folderName);
     await pace();
     closeUploadDialog();
     appendLog(label + " 上传 " + files.length + " 张");
@@ -939,30 +1122,65 @@
   function openImagePicker(triggerText, root) {
     return clickTextWhenReady("span", triggerText, 6e4, root, true);
   }
-  async function selectFolderInPicker(folderName) {
-    const dialog = await waitFor(() => currentDialog(), 6e4);
-    if (!dialog) throw new Error("图片选择抽屉未出现");
-    const folder = await waitFor(() => findByText("li", folderName, dialog, false) || findByText(".d-virtual-tree-node-leaf", folderName, dialog, false), 6e4);
-    if (!folder) throw new Error("图片抽屉里找不到文件夹：" + folderName);
-    const inFolder = () => {
-      const d = currentDialog() || dialog;
-      const selected = all(".d-virtual-tree-node-selected", d)[0];
-      return Boolean(selected && textOf(selected).includes(folderName));
-    };
-    if (!await trustedClicks([folder])) clickElement(folder);
-    let entered = await waitFor(inFolder, 12e3, 200);
-    if (!entered) {
-      const title = folder.querySelector(".d-virtual-tree-node-title") || folder;
-      if (!await trustedClicks([title])) clickElement(title);
-      entered = await waitFor(inFolder, 12e3, 200);
+  async function scrollTreeToNode(name, scope, anchor) {
+    const scroller = anchor && anchor.closest && anchor.closest(".vue-recycle-scroller") || (scope && scope.querySelector ? scope.querySelector(".vue-recycle-scroller") : null);
+    if (!scroller) return null;
+    scroller.scrollTop = 0;
+    await delay(300);
+    for (let guard = 0; guard < 40; guard += 1) {
+      const hit = folderNode(name, scope);
+      if (hit) return hit;
+      const before = scroller.scrollTop;
+      scroller.scrollTop = Math.min(before + Math.max(60, scroller.clientHeight - 40), scroller.scrollHeight);
+      await delay(350);
+      if (scroller.scrollTop === before) break;
     }
-    if (!entered) throw new Error("未能进入图片文件夹：" + folderName);
-    await pace();
+    return folderNode(name, scope);
+  }
+  async function selectFolderInPicker(folderName) {
+    const dialog = await waitFor(() => pickerRoot(), 6e4);
+    if (!dialog) throw new Error("图片选择抽屉未出现");
+    const rootTitle = folderNode("我的图片", dialog);
+    const rootNode = rootTitle && rootTitle.closest ? rootTitle.closest(".d-virtual-tree-node") : null;
+    const rootSwitcher = rootNode ? rootNode.querySelector(".d-tree-switcher-close") : null;
+    if (rootSwitcher) {
+      if (!await trustedClicks([rootSwitcher])) clickElement(rootSwitcher);
+      await delay(800);
+    }
+    let anchor = null;
+    const path = folderPath(folderName);
+    for (let index = 0; index < path.length; index += 1) {
+      const name = path[index];
+      let folder = await waitFor(() => folderNode(name, dialog), 8e3, 250);
+      if (!folder) folder = await scrollTreeToNode(name, dialog, anchor);
+      if (!folder) throw new Error("图片抽屉里找不到文件夹：" + name);
+      const inFolder = () => selectedFolderTexts(dialog).some((text) => text.includes(name));
+      if (!inFolder()) {
+        if (!await trustedClicks([folder])) clickElement(folder);
+        let entered = await waitFor(inFolder, 12e3, 200);
+        if (!entered) {
+          const title = folder.querySelector(".d-virtual-tree-node-title") || folder;
+          if (!await trustedClicks([title])) clickElement(title);
+          entered = await waitFor(inFolder, 12e3, 200);
+        }
+        if (!entered) throw new Error("未能进入图片文件夹：" + name);
+      }
+      anchor = folderNode(name, dialog) || folder;
+      if (index < path.length - 1) {
+        const node = anchor.closest ? anchor.closest(".d-virtual-tree-node") : null;
+        const switcher = node ? node.querySelector(".d-tree-switcher-close") : null;
+        if (switcher) {
+          if (!await trustedClicks([switcher])) clickElement(switcher);
+          await delay(800);
+        }
+      }
+      await pace();
+    }
     return dialog;
   }
   async function selectImagesByPrefix(prefix, count, dialog) {
     const cards = await waitFor(() => {
-      const d = currentDialog() || dialog;
+      const d = pickerRoot() || dialog;
       const found = all(".material-image-card", d).filter((card) => {
         const img = card.querySelector("img.card-image");
         return img && String(img.getAttribute("alt") || "").startsWith(prefix);
@@ -979,7 +1197,7 @@
     const chosenAlts = Array.from(byOrdinal.entries()).sort((a, b) => a[0].localeCompare(b[0])).slice(0, Math.max(0, count)).map((entry) => String(entry[1].querySelector("img.card-image").getAttribute("alt") || ""));
     for (const alt of chosenAlts) {
       const card = await waitFor(() => {
-        const d = currentDialog() || dialog;
+        const d = pickerRoot() || dialog;
         return all(".material-image-card", d).find((c) => c.querySelector("img.card-image")?.getAttribute("alt") === alt) || null;
       }, 8e3, 150);
       if (!card) continue;
@@ -990,7 +1208,7 @@
   }
   async function confirmPicker(dialog) {
     const confirm = await waitFor(() => {
-      const d = currentDialog() || dialog;
+      const d = pickerRoot() || dialog;
       return findByText("button", "确认", d);
     }, 3e4);
     if (!confirm) throw new Error("图片抽屉无确认按钮");
@@ -1036,7 +1254,7 @@
     return all('button, [role="button"], li, span', doc().body).filter((el) => isVisible(el) && !el.closest("#" + PANEL_ID)).find((el) => el.children.length <= 1 && (textOf(el) === "删除" || textOf(el) === "移除" || /删除|移除|delete/i.test(el.getAttribute("aria-label") || ""))) || null;
   }
   async function deleteAllDetailImages() {
-    const field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 6e4);
+    let field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 6e4);
     if (!field) throw new Error("找不到详情页图片区域");
     await waitFor(() => all("img", field).length > 0, 6e4, 300);
     const uploading = () => all(".upload-trigger", field).some((card) => textOf(card).includes("上传中"));
@@ -1044,8 +1262,18 @@
     await delay(2e3);
     let guard = 0;
     while (guard++ < 60) {
+      field = all('[data-create-field="详情页图片"]')[0] || field;
       const cards = all(".upload-trigger", field).filter((card) => card.querySelector("img"));
       if (!cards.length) break;
+      try {
+        cards[0].scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+      } catch (_) {
+        try {
+          cards[0].scrollIntoView();
+        } catch (_2) {
+        }
+      }
+      await delay(500);
       let remove = null;
       for (let attempt = 0; attempt < 5 && !remove; attempt += 1) {
         await trustedHover(cards[0]);
@@ -1075,20 +1303,86 @@
       }
     }
   }
-  async function stepDetail() {
-    setStatus("正在清理默认详情图…");
-    await deleteAllDetailImages();
-    setStatus("正在上传详情图…");
+  async function openDetailPicker() {
     const field = all('[data-create-field="详情页图片"]')[0];
+    if (!field) throw new Error("找不到详情页图片区域");
     const triggers = all(".upload-trigger", field);
     const trigger = triggers.find((t) => textOf(t).includes("上传图片")) || triggers[triggers.length - 1];
     if (!trigger) throw new Error("详情页图片没有上传入口");
     const leaf = all("*", trigger).find((el) => !el.children.length && textOf(el).includes("上传图片"));
     clickWithMouseEvents(leaf || trigger);
-    const dialog = await selectFolderInPicker(state.folderName);
-    const selected = await selectImagesByPrefix(DETAIL_PREFIX, payload.images.detail.length, dialog);
-    if (!selected && payload.images.detail.length) throw new Error("没有选中任何详情图");
+    const dialog = await waitFor(() => {
+      const d = pickerRoot();
+      return d && d.querySelector(".d-virtual-tree-node") ? d : null;
+    }, 6e4);
+    if (!dialog) throw new Error("图片抽屉未出现");
+    return dialog;
+  }
+  function findCardByName(dialog, name) {
+    const scopes = [pickerRoot(), dialog].filter(Boolean);
+    for (const d of scopes) {
+      const card = all(".material-image-card", d).find((el) => {
+        const img = el.querySelector("img.card-image");
+        return img && String(img.getAttribute("alt") || "") === name;
+      });
+      if (card) return card;
+    }
+    return null;
+  }
+  async function addSharedDetailImage() {
+    setStatus("正在添加共用详情图…");
+    const dialog = await openDetailPicker();
+    const atRoot = () => selectedFolderTexts(dialog).some((text) => text.includes("我的图片"));
+    const selectedText = () => selectedFolderTexts(dialog).join(" / ").slice(0, 60);
+    let card = null;
+    let rootY = null;
+    for (let attempt = 0; attempt < 6 && !card; attempt += 1) {
+      card = findCardByName(dialog, SHARED_DETAIL_NAME);
+      if (card) break;
+      if (!atRoot()) {
+        for (const tip of all(".d-popover-tooltip")) {
+          try {
+            tip.style.pointerEvents = "none";
+          } catch (_) {
+          }
+        }
+        const rootNode = folderNode("我的图片", dialog);
+        if (rootNode) {
+          try {
+            rootY = Math.round(rootNode.getBoundingClientRect().top);
+          } catch (_) {
+          }
+          if (!await trustedClicks([rootNode])) clickElement(rootNode);
+          await waitFor(atRoot, 4e3, 200);
+        }
+      }
+      await delay(2e3);
+    }
+    if (!card) {
+      appendLog("根目录未找到共用详情图 " + SHARED_DETAIL_NAME + "（选中 " + selectedText() + "，根节点 y=" + rootY + "），跳过");
+      const cancel = findByText("button", "取消", dialog);
+      if (cancel) clickElement(cancel);
+      await delay(400);
+      return false;
+    }
+    if (!await trustedClicks([card])) clickElement(card);
+    await delay(200);
     await confirmPicker(dialog);
+    await pace();
+    return true;
+  }
+  async function stepDetail() {
+    setStatus("正在清理默认详情图…");
+    await deleteAllDetailImages();
+    await addSharedDetailImage();
+    if (payload.images.detail.length) {
+      setStatus("正在上传详情图…");
+      await openDetailPicker();
+      const dialog = await selectFolderInPicker(state.folderName);
+      const selected = await selectImagesByPrefix(DETAIL_PREFIX, payload.images.detail.length, dialog);
+      if (!selected) throw new Error("没有选中任何详情图");
+      await confirmPicker(dialog);
+    }
     await saveState({ step: "specs" });
     return "specs";
   }
@@ -1179,7 +1473,7 @@
       const fixed = cells.filter((c) => /d-table__cell--fixed-left/.test(String(c.className || ""))).length;
       return { cells, price: fixed, stock: fixed + 1, market: fixed + 2 };
     };
-    const commonPrice = payload.skus[0] && payload.skus[0].price || "";
+    const commonPrice = payload.skus[0] && payload.skus[0].price || payload.fallbackPrice || "";
     const priceMap = payload.priceMap || {};
     const sizeValues = /* @__PURE__ */ new Set();
     for (const group of payload.specs || []) {
@@ -1289,25 +1583,27 @@
   }
   async function stepSubmit() {
     setStatus("正在保存草稿…");
-    await fillPriceTable();
-    await pace();
-    const saveBtn = await waitFor(() => {
-      const btn = all("button").find((el) => textOf(el) === "保存草稿" && isVisible(el));
-      return btn || null;
-    }, 6e4);
-    if (!saveBtn) throw new Error("找不到保存草稿按钮");
     const savedNow = () => {
       const body = textOf(doc().body);
       return /草稿成功|保存成功|已保存草稿/.test(body) || /\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ""));
     };
-    for (const method of ["trusted", "mouse", "click"]) {
-      if (savedNow()) break;
-      if (method === "trusted") await trustedClicks([saveBtn]);
-      else if (method === "mouse") clickWithMouseEvents(saveBtn);
-      else clickElement(saveBtn);
-      await waitFor(savedNow, 8e3, 300);
+    const invalidNow = () => /错误项|项必填|请输入售价/.test(textOf(doc().body));
+    let saved = savedNow();
+    for (let round = 0; round < 3 && !saved; round += 1) {
+      await fillPriceTable();
+      await pace();
+      const saveBtn = await waitFor(() => all("button").find((el) => textOf(el) === "保存草稿" && isVisible(el)) || null, 6e4);
+      if (!saveBtn) throw new Error("找不到保存草稿按钮");
+      for (const method of ["trusted", "mouse", "click"]) {
+        if (savedNow()) break;
+        if (method === "trusted") await trustedClicks([saveBtn]);
+        else if (method === "mouse") clickWithMouseEvents(saveBtn);
+        else clickElement(saveBtn);
+        await waitFor(savedNow, 8e3, 300);
+      }
+      saved = savedNow() || await waitFor(savedNow, 15e3, 300);
+      if (!saved && invalidNow()) appendLog("保存草稿仍提示必填项，重填价格后重试");
     }
-    const saved = savedNow() || await waitFor(savedNow, 15e3, 300);
     if (!saved) throw new Error("保存草稿未得到确认");
     appendLog("草稿已保存");
     await saveState({ step: "done" });

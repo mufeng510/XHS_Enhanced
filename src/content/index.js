@@ -94,6 +94,9 @@ import {
   getGoodsTitleFromDocument,
   GOODS_FORMAT_MODES,
   shouldCompressGoodsImage,
+  shouldCompressListingImage,
+  goodsCompressLimitFor,
+  GOODS_DETAIL_COMPRESS_MAX_BYTES,
   JPEG_QUALITY_LADDER,
   GOODS_COMPRESS_MAX_BYTES,
   SCALE_DOWN_FACTOR,
@@ -108,9 +111,9 @@ import {
   LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE, LISTING_INJECT_FILES_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
   DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
-  buildListingTitle, buildFolderName, listingStamp,
+  buildListingTitle, buildFolderName, buildMonthFolderName, listingStamp,
   extractSkuPrices, extractVariantPriceMap, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
-  extractProductTitle, toListingImageUrl, resolveSkuColorName
+  extractProductTitle, toListingImageUrl, resolveSkuColorName, uploadFileStatus
 } from '../lib/listing.js';
 import { syncGoodsPanel, removeGoodsPanel, getGoodsImagesSnapshot } from './goods.js';
 
@@ -1571,7 +1574,8 @@ function onFocusToggleClick() {
     normalizeGoodsSection, GOODS_SECTION_LABELS,
     toHDGoodsUrl, extensionForMime, buildGoodsZipFileName, buildGoodsImageFileName,
     buildGoodsInfoText, getGoodsTitleFromDocument, GOODS_FORMAT_MODES,
-    shouldCompressGoodsImage, JPEG_QUALITY_LADDER, GOODS_COMPRESS_MAX_BYTES,
+    shouldCompressGoodsImage, shouldCompressListingImage, goodsCompressLimitFor,
+    GOODS_DETAIL_COMPRESS_MAX_BYTES, JPEG_QUALITY_LADDER, GOODS_COMPRESS_MAX_BYTES,
     SCALE_DOWN_FACTOR, SCALE_DOWN_MIN, scaledDimensions,
     dedupeSkuEntries, buildGoodsSkuImageFileName,
     planDetailImageGroups, GOODS_DETAIL_SLICE_HEIGHT,
@@ -1583,9 +1587,9 @@ function onFocusToggleClick() {
     LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE, LISTING_INJECT_FILES_MESSAGE,
     ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
     DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
-    buildListingTitle, buildFolderName, listingStamp,
+    buildListingTitle, buildFolderName, buildMonthFolderName, listingStamp,
     extractSkuPrices, extractVariantPriceMap, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
-    extractProductTitle, toListingImageUrl, resolveSkuColorName,
+    extractProductTitle, toListingImageUrl, resolveSkuColorName, uploadFileStatus,
     READ_ATTRIBUTES, SELECTORS
   });
 

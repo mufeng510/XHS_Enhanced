@@ -75,6 +75,12 @@ export function buildListingTitle(rawTitle, maxLength = TITLE_MAX) {
   return chars.length > limit ? chars.slice(0, limit).join('') : cleaned;
 }
 
+// 图片空间按月归档：顶层文件夹名 YYYY-MM（本地时间）。
+export function buildMonthFolderName(now) {
+  const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
+  return String(date.getFullYear()) + '-' + pad2(date.getMonth() + 1);
+}
+
 // 文件夹名上限 20 字。同名已存在时追加 `-MMDDHHmm`（仍能塞进 20 字）。
 export function buildFolderName(title, exists, now) {
   const base = sanitizeFileName(title || '', '商品', FOLDER_NAME_MAX);
@@ -268,6 +274,8 @@ export function buildListingPayload(input) {
       detail: (src.images && Array.isArray(src.images.detail) ? src.images.detail : []).slice()
     },
     skus,
+    // 展示价兜底：SKU 采集失败时价格表仍能填上，草稿可保存（人工再核对）。
+    fallbackPrice: fallback,
     // 每个最细规格组合的售价（key 为规格值拼接，见 extractVariantPriceMap）。
     priceMap: (src.priceMap && typeof src.priceMap === 'object') ? Object.assign({}, src.priceMap) : {},
     variantBody: String(src.variantBody || ''),
@@ -293,4 +301,24 @@ export function nextStep(step) {
   const index = LISTING_STEPS.indexOf(step);
   if (index < 0 || index >= LISTING_STEPS.length - 1) return 'done';
   return LISTING_STEPS[index + 1];
+}
+
+// 上传列表每行 = 文件名 + 大小 + 状态；外层容器还会包住多行和汇总文案。
+// 从元素文本里判断某个文件的终态：只认「只包含这一个批次文件名」的短文本，
+// 排除汇总/父容器；同一文件重试后会同时有旧「失败」行和新「成功」行，以成功为准。
+export function uploadFileStatus(texts, name, batchNames) {
+  const target = String(name || '');
+  if (!target) return null;
+  const names = (Array.isArray(batchNames) && batchNames.length ? batchNames : [target])
+    .map(item => String(item || ''))
+    .filter(Boolean);
+  const rows = (Array.isArray(texts) ? texts : [])
+    .map(text => normalizeSpace(text))
+    .filter(text => text && text.length <= 400 && /上传成功|失败/.test(text));
+  const hits = rows.filter(text => text.includes(target)
+    && names.filter(other => text.includes(other)).length === 1);
+  if (!hits.length) return null;
+  if (hits.some(text => /上传成功/.test(text) && !/失败/.test(text))) return 'ok';
+  if (hits.some(text => /失败/.test(text))) return 'failed';
+  return null;
 }

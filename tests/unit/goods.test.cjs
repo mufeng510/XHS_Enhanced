@@ -279,6 +279,18 @@ test('main-image compression planner respects toggle, section and size limit', (
   assert.equal(api.shouldCompressGoodsImage('main', 4 * MB, false), false, 'toggle off disables compression');
   assert.equal(api.shouldCompressGoodsImage('main', 0, true), false);
   assert.equal(api.shouldCompressGoodsImage('main', NaN, true), false);
+  assert.equal(api.GOODS_DETAIL_COMPRESS_MAX_BYTES, 5 * MB);
+  assert.equal(api.goodsCompressLimitFor('main'), 3 * MB);
+  assert.equal(api.goodsCompressLimitFor('sku'), 3 * MB);
+  assert.equal(api.goodsCompressLimitFor('detail'), 5 * MB);
+  assert.equal(api.goodsCompressLimitFor('other'), 0, 'other images are never compressed');
+  assert.equal(api.shouldCompressListingImage('detail', 6 * MB), true, 'listing caps detail images at 5MB');
+  assert.equal(api.shouldCompressListingImage('detail', 5 * MB), false);
+  assert.equal(api.shouldCompressListingImage('detail', 4 * MB), false);
+  assert.equal(api.shouldCompressListingImage('main', 4 * MB), true);
+  assert.equal(api.shouldCompressListingImage('sku', 4 * MB), true);
+  assert.equal(api.shouldCompressListingImage('other', 8 * MB), false);
+  assert.equal(api.shouldCompressListingImage('detail', 6 * MB, false), false, 'disabled skips compression');
   { const d = api.scaledDimensions(2000, 1000, 0.5); assert.equal(d.width, 1000); assert.equal(d.height, 500); }
   { const d = api.scaledDimensions(1, 1, 0.1); assert.equal(d.width, 1); assert.equal(d.height, 1); }
   { const d = api.scaledDimensions(2000, 1000, NaN); assert.equal(d.width, 2000); assert.equal(d.height, 1000); }

@@ -109,6 +109,13 @@ test('buildFolderName respects the 20-char limit and adds a timestamp only on co
   assert.ok(Array.from(dup).length <= 20);
 });
 
+test('buildMonthFolderName renders YYYY-MM for the picture-space archive', () => {
+  const api = load();
+  assert.equal(api.buildMonthFolderName(new Date(2026, 11, 10)), '2026-12');
+  assert.equal(api.buildMonthFolderName(new Date(2026, 0, 1)), '2026-01');
+  assert.equal(api.buildMonthFolderName(new Date(2027, 8, 30)), '2027-09');
+});
+
 test('listingStamp renders YYYYMMDD_HHmm', () => {
   const api = load();
   assert.equal(api.listingStamp(new Date(2026, 10, 26, 9, 5)), '20261126_0905');
@@ -150,6 +157,7 @@ test('buildListingPayload normalizes skus and falls back to the displayed price'
   assert.deepEqual(payload.images.main, ['m1', 'm2']);
   assert.equal(payload.skus[0].price, '38.8');
   assert.equal(payload.skus[1].price, '42');
+  assert.equal(payload.fallbackPrice, '38.8', 'payload keeps the displayed price as a last-resort fallback');
   assert.equal(api.isListingPayload(payload), true);
   assert.equal(api.isListingPayload({ title: 'x' }), false);
 });
@@ -160,4 +168,34 @@ test('nextStep walks the listing step machine once', () => {
   assert.equal(api.nextStep('upload'), 'create');
   assert.equal(api.nextStep('submit'), 'done');
   assert.equal(api.nextStep('done'), 'done');
+});
+
+test('uploadFileStatus reads each file row and ignores the batch summary', () => {
+  const api = load();
+  const names = ['D详情图_01.png', 'D详情图_02.png'];
+  const texts = [
+    '本次共成功上传1个文件，1个文件上传失败',
+    'D详情图_01.png 892.88K 获取上传文件[D详情图_01]信息失败',
+    'D详情图_02.png 1007.36K 上传成功'
+  ];
+  assert.equal(api.uploadFileStatus(texts, names[0], names), 'failed');
+  assert.equal(api.uploadFileStatus(texts, names[1], names), 'ok');
+  assert.equal(api.uploadFileStatus(texts, 'D详情图_03.png', names), null);
+});
+
+test('uploadFileStatus prefers the new success row over a stale failure after retry', () => {
+  const api = load();
+  const names = ['D详情图_01.png'];
+  const texts = [
+    'D详情图_01.png 892.88K 获取上传文件[D详情图_01]信息失败',
+    'D详情图_01.png 892.88K 上传成功'
+  ];
+  assert.equal(api.uploadFileStatus(texts, names[0], names), 'ok');
+});
+
+test('uploadFileStatus ignores container text that mentions several files', () => {
+  const api = load();
+  const names = ['A_01.png', 'A_02.png'];
+  assert.equal(api.uploadFileStatus(['A_01.png 上传成功 A_02.png 上传失败'], names[0], names), null);
+  assert.equal(api.uploadFileStatus(['A_02.png 上传失败'], names[1], names), 'failed');
 });

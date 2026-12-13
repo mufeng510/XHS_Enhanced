@@ -5,14 +5,14 @@
 
 import { getChrome } from '../lib/env.js';
 import { fetchBytes } from '../lib/remote.js';
-import { shouldCompressGoodsImage, GOODS_COMPRESS_MAX_BYTES, planDetailImageGroups } from '../lib/goods.js';
+import { shouldCompressListingImage, goodsCompressLimitFor, planDetailImageGroups } from '../lib/goods.js';
 import { extForImage, compressGoodsImageToLimit, stitchDetailImages, imageSize } from '../lib/goods-image.js';
 import {
   LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY,
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
   FOLDER_NAME_MAX,
-  buildFolderName, buildTestFolderName, shortSpecValue, nextStep, isListingPayload
+  buildFolderName, buildTestFolderName, buildMonthFolderName, shortSpecValue, nextStep, isListingPayload, uploadFileStatus
 } from '../lib/listing.js';
 
 const ROOT = getRootSafe();
@@ -24,6 +24,8 @@ const CLOSE_ID = 'xhs-enhanced-listing-close';
 const MAIN_PREFIX = 'Z主图_';
 const DETAIL_PREFIX = 'D详情图_';
 const SKU_PREFIX = 'S规格图_';
+// 所有商品共用的第一张详情图：放在图片空间根目录「我的图片」，选图时按文件名直接选中。
+const SHARED_DETAIL_NAME = '共用详情图_01.png';
 
 let payload = null;
 let state = null;
@@ -334,6 +336,16 @@ function currentDialog() {
     || null;
 }
 
+// 选图抽屉内可能还有内层 [role=dialog]（预览层等），不包含文件夹树。
+// 统一返回真正包含文件夹树的容器，避免把点击/查找落在错误的容器里。
+function pickerRoot() {
+  const candidates = [
+    ...all('[role="dialog"]').filter(isVisible),
+    ...all('.d-drawer').filter(isVisible)
+  ];
+  return candidates.find(el => el.querySelector('.d-virtual-tree')) || candidates[0] || null;
+}
+
 function pickOption(selectEl, label) {
   if (!selectEl) return Promise.resolve(false);
   return (async () => {
@@ -391,19 +403,23 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-// 与下载功能共用同一条管线：高清 PNG 原样保留；主图/SKU 图超过 3MB 才按
-// 下载功能的质量阶梯压缩成 JPEG（PNG 不超限时不重编码）。
+// 与下载功能共用同一条管线：高清 PNG 原样保留；超过分区上限（主图/SKU 3MB、
+// 详情图 5MB）才重编码（PNG 源优先无损 PNG，其次高质量 JPEG 阶梯）。
+async function limitImageBytes(bytes, section) {
+  if (!shouldCompressListingImage(section, bytes.length, true)) return null;
+  const limit = goodsCompressLimitFor(section);
+  const blob = await compressGoodsImageToLimit(bytes, ROOT, limit);
+  if (!blob) return null;
+  const compressed = new Uint8Array(await blob.arrayBuffer());
+  if (!compressed.length || compressed.length > limit) return null;
+  if (blob.type === 'image/png') return { bytes: compressed, ext: 'png', type: 'image/png' };
+  return { bytes: compressed, ext: 'jpg', type: 'image/jpeg' };
+}
+
 async function normalizeForUpload(bytes, contentType, url, section) {
+  const limited = await limitImageBytes(bytes, section);
+  if (limited) return limited;
   const ext = extForImage(bytes, contentType, url, 'png', ROOT);
-  if (shouldCompressGoodsImage(section, bytes.length, true)) {
-    const blob = await compressGoodsImageToLimit(bytes, ROOT);
-    if (blob) {
-      const compressed = new Uint8Array(await blob.arrayBuffer());
-      if (compressed.length && compressed.length <= GOODS_COMPRESS_MAX_BYTES) {
-        return { bytes: compressed, ext: 'jpg', type: 'image/jpeg' };
-      }
-    }
-  }
   const type = ext === 'png' ? 'image/png' : ext === 'jpg' ? 'image/jpeg'
     : ext === 'webp' ? 'image/webp' : 'image/jpeg';
   return { bytes, ext, type };
@@ -444,30 +460,95 @@ async function fetchFile(url, section) {
 
 // 一次塞太多文件该上传组件会静默失败；分批 4 张，每批确认成功后再「继续添加图片」。
 const UPLOAD_BATCH_SIZE = 4;
+// 偶发单个文件上传失败（行内提示「获取上传文件[...]信息失败」）。失败的文件
+// 重新塞回上传组件再试，最多 3 轮；仍失败就中止，避免后面按序号选图时错位。
+const UPLOAD_MAX_ATTEMPTS = 3;
 
-async function uploadFilesToSite(files, label) {
-  let uploaded = 0;
-  for (let offset = 0; offset < files.length; offset += UPLOAD_BATCH_SIZE) {
-    const batch = files.slice(offset, offset + UPLOAD_BATCH_SIZE);
-    if (offset > 0) {
-      const dialog = await waitFor(() => currentDialog(), 30000);
-      await clickTextWhenReady('button', '继续添加图片', 60000, dialog);
-    }
-    const items = batch.map(item => ({
-      b64: bytesToBase64(item.bytes), name: item.name, type: item.type
-    }));
-    if (!await setFilesInPageWorld(items)) throw new Error('无法注入文件');
-    const expected = uploaded + batch.length;
-    const ok = await waitFor(() => {
-      const dialog = currentDialog();
-      if (!dialog) return false;
-      const match = textOf(dialog).match(/成功上传\s*(\d+)\s*个文件/);
-      return Boolean(match && Number(match[1]) >= expected);
-    }, 180000, 300);
-    if (!ok) throw new Error(label + ' 上传未完成（' + expected + ' 张）');
-    uploaded = expected;
+// 上传列表里每行是「文件名 + 大小 + 状态」，外层容器还会包住多行和汇总文案。
+// 先只收集足够短、带状态词的文本；判断某个文件时再排除同时含多个文件名的父容器。
+function uploadRowTexts(dialog) {
+  const rows = [];
+  for (const el of all('*', dialog)) {
+    const text = textOf(el);
+    if (!text || text.length > 400) continue;
+    if (!/上传成功|失败/.test(text)) continue;
+    rows.push(text);
   }
-  return uploaded;
+  return rows;
+}
+
+// 同一个文件重试后会同时存在旧的「失败」行和新的「成功」行：有成功即成功。
+async function waitForUploadOutcome(batch, label) {
+  const names = batch.map(item => item.name);
+  const outcome = await waitFor(() => {
+    const dialog = currentDialog();
+    if (!dialog) return null;
+    const rows = uploadRowTexts(dialog);
+    const statuses = names.map(name => uploadFileStatus(rows, name, names));
+    if (statuses.some(status => !status)) return null;
+    return { failed: batch.filter((item, index) => statuses[index] === 'failed') };
+  }, 180000, 300);
+  if (!outcome) throw new Error(label + ' 上传未完成（' + names.length + ' 张）');
+  return outcome;
+}
+
+async function injectFiles(batch) {
+  const items = batch.map(item => ({
+    b64: bytesToBase64(item.bytes), name: item.name, type: item.type
+  }));
+  if (!await setFilesInPageWorld(items)) throw new Error('无法注入文件');
+}
+
+// 打开上传窗口；重开前先点回目标文件夹，避免上传落到根目录。
+async function openUploadDialog(folderName) {
+  if (folderName) await enterSpaceFolder(folderPath(folderName));
+  await clickTextWhenReady('button', '上传本地图片', 60000);
+  const dialog = await waitFor(() => currentDialog(), 30000);
+  if (!dialog) throw new Error('上传窗口未出现');
+}
+// 上一批结束后继续往同一个窗口塞文件；窗口若被「上传完成自动关闭」关掉就重开。
+async function continueUploadDialog(folderName) {
+  const dialog = currentDialog();
+  if (!dialog) return openUploadDialog(folderName);
+  const more = await waitFor(() => findByText('button', '继续添加图片', dialog), 30000);
+  if (!more) throw new Error('上传窗口没有「继续添加图片」');
+  clickElement(more);
+  await delay(600);
+}
+
+// 失败重试用全新的上传窗口：旧的失败行会留在列表里，干扰「这一张到底成没成」
+// 的判断。关掉再点回文件夹、重新打开即可。
+async function reopenUploadDialog(folderName) {
+  closeUploadDialog();
+  await delay(800);
+  await openUploadDialog(folderName);
+}
+
+async function uploadFilesToSite(files, label, folderName) {
+  let offset = 0;
+  let first = true;
+  while (offset < files.length) {
+    const batch = files.slice(offset, offset + UPLOAD_BATCH_SIZE);
+    offset += batch.length;
+    if (!first) await continueUploadDialog(folderName);
+    first = false;
+    let pending = batch;
+    for (let attempt = 1; attempt <= UPLOAD_MAX_ATTEMPTS && pending.length; attempt += 1) {
+      if (attempt > 1) {
+        await reopenUploadDialog(folderName);
+        appendLog(label + ' 第 ' + attempt + ' 次重试 ' + pending.length + ' 张：'
+          + pending.map(file => file.name).join('、'));
+        await delay(1000);
+      }
+      await injectFiles(pending);
+      const outcome = await waitForUploadOutcome(pending, label);
+      pending = outcome.failed;
+    }
+    if (pending.length) {
+      throw new Error(label + ' 上传失败：' + pending.map(file => file.name).join('、'));
+    }
+  }
+  return files.length;
 }
 
 function closeUploadDialog() {
@@ -481,7 +562,7 @@ function closeUploadDialog() {
 function folderNames() {
   const names = new Set();
   for (const li of all('li')) {
-    const text = textOf(li);
+    const text = ownText(li);
     if (text) names.add(text);
   }
   for (const row of all('table tr')) {
@@ -494,10 +575,106 @@ function folderNames() {
   return Array.from(names);
 }
 
+// 树形文件夹列表里父节点的 textContent 会包含子文件夹名，只看自身文本。
+function ownText(el) {
+  if (!el) return '';
+  try {
+    const clone = el.cloneNode(true);
+    for (const child of clone.querySelectorAll('ul, li')) child.remove();
+    return textOf(clone);
+  } catch (_) {
+    return textOf(el);
+  }
+}
+
+// 虚拟列表里未使用的回收行会被停在 -9999px：没有真实坐标，不算渲染出来的行。
+function isRendered(el) {
+  if (!isVisible(el)) return false;
+  try {
+    const rect = el.getBoundingClientRect();
+    const viewport = (ROOT && ROOT.innerHeight) || 800;
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < viewport;
+  } catch (_) {
+    return false;
+  }
+}
+
+// 按名字找文件夹节点：图片空间侧栏是 li；选图抽屉是虚拟树节点，有子文件夹
+// 的父节点不带 -leaf，标题在 .d-virtual-tree-node-title。优先真正渲染的行，
+// 避免拿到隐藏树/停在 -9999px 的回收行里的同名节点。
+function folderNode(name, root) {
+  const scope = root || doc();
+  const hit = el => textOf(el) === name || ownText(el) === name;
+  const matches = [
+    ...all('.d-virtual-tree-node-title', scope),
+    ...all('.d-virtual-tree-node-leaf', scope),
+    ...all('li', scope)
+  ].filter(hit);
+  const rendered = matches.find(isRendered);
+  if (rendered) return rendered;
+  // 窗口下方但真实存在的行（图片空间侧栏可能很长）仍可用；回收行不可点。
+  return matches.find(el => {
+    try {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < -500 || rect.bottom < 0) return false;
+      const view = el.closest && el.closest('.vue-recycle-scroller__item-view');
+      if (view && /-9999/.test(String(getComputedStyle(view).transform || ''))) return false;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }) || null;
+}
+
+// 当前文件夹树里真正选中的节点文本（可能同时存在隐藏树，只看渲染出来的）。
+function selectedFolderTexts(dialog) {
+  const d = pickerRoot() || dialog;
+  if (!d) return [];
+  return all('.d-virtual-tree-node-selected', d).filter(isRendered).map(textOf);
+}
+
+// 目标文件夹路径：YYYY-MM/商品名。旧状态里没有月份时退回单层。
+function folderPath(folderName) {
+  const month = state && state.monthFolderName;
+  return month ? [month, folderName] : [folderName];
+}
+
+// 逐层点进图片空间侧栏的文件夹（点击即进入该目录）。
+async function enterSpaceFolder(names) {
+  for (const name of names) {
+    const folder = await waitFor(() => folderNode(name), 60000);
+    if (!folder) throw new Error('找不到文件夹：' + name);
+    clickElement(folder);
+    await pace();
+  }
+}
+
 function hasDuplicateFolderError() {
   const dialog = currentDialog();
   const text = dialog ? textOf(dialog) : '';
   return /已存在|重复|同名|创建失败/.test(text);
+}
+
+// 确保顶层月份文件夹存在并进入：已存在就直接选中，不存在才新建。
+async function ensureMonthFolder(name) {
+  const existing = await waitFor(() => folderNode(name), 30000);
+  if (existing) {
+    clickElement(existing);
+    await pace();
+    return;
+  }
+  await clickTextWhenReady('button', '新建文件夹');
+  const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 30000);
+  if (!input) throw new Error('新建文件夹弹窗未出现');
+  setInputValue(input, name);
+  await pace();
+  const dialog = currentDialog();
+  if (!clickText('button', '确定', dialog)) throw new Error('无法确认新建文件夹');
+  await delay(1200);
+  const folder = await waitFor(() => folderNode(name), 30000);
+  if (!folder) throw new Error('无法创建月份文件夹：' + name);
+  clickElement(folder);
+  await pace();
 }
 
 async function stepFolder() {
@@ -505,6 +682,9 @@ async function stepFolder() {
   paddle();
   // payload.title 已经按「·」截断过，这里不能再截一次。
   const baseTitle = payload.title;
+  const monthName = (state && state.monthFolderName) || buildMonthFolderName(new Date());
+  // 先建/选中 YYYY-MM，商品文件夹建在它里面。
+  await ensureMonthFolder(monthName);
   let folderName = TEST_UNIQUE_FOLDER
     ? buildTestFolderName(baseTitle, new Date())
     : buildFolderName(baseTitle, folderNames().includes(baseTitle), new Date());
@@ -530,20 +710,17 @@ async function stepFolder() {
     created = await waitFor(() => folderNames().includes(folderName), 30000, 200);
   }
   if (!created) throw new Error('无法创建文件夹（可能重名）');
-  await saveState({ step: 'upload', folderName });
-  appendLog('文件夹：' + folderName);
+  await saveState({ step: 'upload', folderName, monthFolderName: monthName });
+  appendLog('文件夹：' + monthName + '/' + folderName);
   return 'upload';
 }
 
 async function uploadGroup(folderName, urls, prefix, label) {
   if (!urls || !urls.length) return 0;
   setStatus('正在上传' + label + '…');
-  const folder = await waitFor(() => findByText('li', folderName), 60000);
-  if (!folder) throw new Error('找不到文件夹：' + folderName);
-  clickElement(folder);
-  await pace();
-  await clickTextWhenReady('button', '上传本地图片');
   const section = prefix === SKU_PREFIX ? 'sku' : prefix === DETAIL_PREFIX ? 'detail' : 'main';
+  await enterSpaceFolder(folderPath(folderName));
+  await clickTextWhenReady('button', '上传本地图片');
   const fetched = [];
   for (let i = 0; i < urls.length; i += 1) {
     const file = await fetchFile(urls[i], section);
@@ -566,7 +743,11 @@ async function uploadGroup(folderName, urls, prefix, label) {
       }
       const merged = await stitchDetailImages(group.map(index => fetched[index]), ROOT);
       if (merged) {
-        files.push({ bytes: merged.bytes, ext: 'png', type: 'image/png', width: merged.width, height: merged.height });
+        // 拼接产物是无损 PNG，往往很大；同样受详情图 5MB 上限约束。
+        const limited = await limitImageBytes(merged.bytes, 'detail');
+        files.push(limited
+          ? { bytes: limited.bytes, ext: limited.ext, type: limited.type, width: merged.width, height: merged.height }
+          : { bytes: merged.bytes, ext: 'png', type: 'image/png', width: merged.width, height: merged.height });
         stitched += 1;
       } else {
         for (const index of group) files.push(fetched[index]);
@@ -578,7 +759,7 @@ async function uploadGroup(folderName, urls, prefix, label) {
     name: prefix + pad2(index + 1) + '.' + file.ext
   }));
   appendLog(label + ' 待上传 ' + files.length + ' 张，首张 ' + files[0].name + ' ' + files[0].bytes.length + 'B');
-  await uploadFilesToSite(files, label);
+  await uploadFilesToSite(files, label, folderName);
   await pace();
   closeUploadDialog();
   appendLog(label + ' 上传 ' + files.length + ' 张');
@@ -620,28 +801,68 @@ function openImagePicker(triggerText, root) {
   return clickTextWhenReady('span', triggerText, 60000, root, true);
 }
 
-async function selectFolderInPicker(folderName) {
-  const dialog = await waitFor(() => currentDialog(), 60000);
-  if (!dialog) throw new Error('图片选择抽屉未出现');
-  // 图片空间侧栏是 li；商品发布页选图抽屉是虚拟树节点 .d-virtual-tree-node-leaf。
-  const folder = await waitFor(() => findByText('li', folderName, dialog, false)
-    || findByText('.d-virtual-tree-node-leaf', folderName, dialog, false), 60000);
-  if (!folder) throw new Error('图片抽屉里找不到文件夹：' + folderName);
-  const inFolder = () => {
-    const d = currentDialog() || dialog;
-    const selected = all('.d-virtual-tree-node-selected', d)[0];
-    return Boolean(selected && textOf(selected).includes(folderName));
-  };
-  // 虚拟树节点只认可信点击，普通 .click() 不会真正进入文件夹。
-  if (!await trustedClicks([folder])) clickElement(folder);
-  let entered = await waitFor(inFolder, 12000, 200);
-  if (!entered) {
-    const title = folder.querySelector('.d-virtual-tree-node-title') || folder;
-    if (!await trustedClicks([title])) clickElement(title);
-    entered = await waitFor(inFolder, 12000, 200);
+// 虚拟树只渲染可视窗口内的行；目标在窗口外时逐屏滚动再找。
+async function scrollTreeToNode(name, scope, anchor) {
+  const scroller = (anchor && anchor.closest && anchor.closest('.vue-recycle-scroller'))
+    || (scope && scope.querySelector ? scope.querySelector('.vue-recycle-scroller') : null);
+  if (!scroller) return null;
+  scroller.scrollTop = 0;
+  await delay(300);
+  for (let guard = 0; guard < 40; guard += 1) {
+    const hit = folderNode(name, scope);
+    if (hit) return hit;
+    const before = scroller.scrollTop;
+    scroller.scrollTop = Math.min(before + Math.max(60, scroller.clientHeight - 40), scroller.scrollHeight);
+    await delay(350);
+    if (scroller.scrollTop === before) break;
   }
-  if (!entered) throw new Error('未能进入图片文件夹：' + folderName);
-  await pace();
+  return folderNode(name, scope);
+}
+
+async function selectFolderInPicker(folderName) {
+  const dialog = await waitFor(() => pickerRoot(), 60000);
+  if (!dialog) throw new Error('图片选择抽屉未出现');
+  // 根节点可能被折叠（上一次点它的标题会把整棵树折叠），此时子文件夹只是
+  // -9999 的回收行，既找不到也滚不到：先展开根节点（点箭头，不点标题）。
+  const rootTitle = folderNode('我的图片', dialog);
+  const rootNode = rootTitle && rootTitle.closest ? rootTitle.closest('.d-virtual-tree-node') : null;
+  const rootSwitcher = rootNode ? rootNode.querySelector('.d-tree-switcher-close') : null;
+  if (rootSwitcher) {
+    if (!await trustedClicks([rootSwitcher])) clickElement(rootSwitcher);
+    await delay(800);
+  }
+  // 逐层进入：YYYY-MM → 商品文件夹。
+  let anchor = null;
+  const path = folderPath(folderName);
+  for (let index = 0; index < path.length; index += 1) {
+    const name = path[index];
+    let folder = await waitFor(() => folderNode(name, dialog), 8000, 250);
+    if (!folder) folder = await scrollTreeToNode(name, dialog, anchor);
+    if (!folder) throw new Error('图片抽屉里找不到文件夹：' + name);
+    const inFolder = () => selectedFolderTexts(dialog).some(text => text.includes(name));
+    // 标题点击会切换展开状态：已选中时不要再点，否则会把展开的树折叠回去。
+    if (!inFolder()) {
+      if (!await trustedClicks([folder])) clickElement(folder);
+      let entered = await waitFor(inFolder, 12000, 200);
+      if (!entered) {
+        const title = folder.querySelector('.d-virtual-tree-node-title') || folder;
+        if (!await trustedClicks([title])) clickElement(title);
+        entered = await waitFor(inFolder, 12000, 200);
+      }
+      if (!entered) throw new Error('未能进入图片文件夹：' + name);
+    }
+    anchor = folderNode(name, dialog) || folder;
+    if (index < path.length - 1) {
+      // 虚拟列表折叠时子节点只是 -9999 的回收行：点展开箭头（不要点标题）。
+      const node = anchor.closest ? anchor.closest('.d-virtual-tree-node') : null;
+      const switcher = node ? node.querySelector('.d-tree-switcher-close') : null;
+      if (switcher) {
+        if (!await trustedClicks([switcher])) clickElement(switcher);
+        await delay(800);
+      }
+    }
+    await pace();
+  }
   return dialog;
 }
 
@@ -650,7 +871,7 @@ async function selectImagesByPrefix(prefix, count, dialog) {
   // 且新文件夹里的图片卡片是异步加载的；等卡片真正出现再选，否则会
   // 以 0 张确认，规格图匹配抽屉就不会弹出。
   const cards = await waitFor(() => {
-    const d = currentDialog() || dialog;
+    const d = pickerRoot() || dialog;
     const found = all('.material-image-card', d).filter(card => {
       const img = card.querySelector('img.card-image');
       return img && String(img.getAttribute('alt') || '').startsWith(prefix);
@@ -676,7 +897,7 @@ async function selectImagesByPrefix(prefix, count, dialog) {
   // 后面的坐标就偏了，实测 17 张只选中 7 张。
   for (const alt of chosenAlts) {
     const card = await waitFor(() => {
-      const d = currentDialog() || dialog;
+      const d = pickerRoot() || dialog;
       return all('.material-image-card', d).find(c => c.querySelector('img.card-image')?.getAttribute('alt') === alt) || null;
     }, 8000, 150);
     if (!card) continue;
@@ -688,7 +909,7 @@ async function selectImagesByPrefix(prefix, count, dialog) {
 
 async function confirmPicker(dialog) {
   const confirm = await waitFor(() => {
-    const d = currentDialog() || dialog;
+    const d = pickerRoot() || dialog;
     return findByText('button', '确认', d);
   }, 30000);
   if (!confirm) throw new Error('图片抽屉无确认按钮');
@@ -742,7 +963,7 @@ function findRemoveControl(field) {
 }
 
 async function deleteAllDetailImages() {
-  const field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 60000);
+  let field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 60000);
   if (!field) throw new Error('找不到详情页图片区域');
   // 进入第二步后页面才异步填入默认详情图；真机发现这些图会长时间处于
   // 「上传中...」状态，此时缩略图上根本没有删除控件，太早操作会一张都删不到。
@@ -753,8 +974,15 @@ async function deleteAllDetailImages() {
   await delay(2000);
   let guard = 0;
   while (guard++ < 60) {
+    // 删除过程中页面会重渲染，字段容器可能被替换，每轮重新取。
+    field = all('[data-create-field="详情页图片"]')[0] || field;
     const cards = all('.upload-trigger', field).filter(card => card.querySelector('img'));
     if (!cards.length) break;
+    // 真机：页面没滚动到详情图区域时，hover 后删除控件不渲染（「删除控件未显示」）。
+    // 先滚动到该图并等滚动落定（页面可能是平滑滚动，坐标会漂），再 hover。
+    try { cards[0].scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); }
+    catch (_) { try { cards[0].scrollIntoView(); } catch (_) { /* ignore */ } }
+    await delay(500);
     // 删除控件是 hover 后才渲染的 popover；合成 hover 事件不生效，必须可信 mouseMoved。
     // 多次重试 + 合成事件兜底，提升不同页面版本下 hover 出控件的稳定性。
     let remove = null;
@@ -787,22 +1015,92 @@ async function deleteAllDetailImages() {
   }
 }
 
-async function stepDetail() {
-  setStatus('正在清理默认详情图…');
-  await deleteAllDetailImages();
-  setStatus('正在上传详情图…');
+// 打开详情图选图抽屉；每张已有图也带 .upload-trigger，真正的新增入口是文案
+// 「上传图片」的那个。外层 div 只认可信鼠标事件，需点它内部那个文本 span。
+async function openDetailPicker() {
   const field = all('[data-create-field="详情页图片"]')[0];
+  if (!field) throw new Error('找不到详情页图片区域');
   const triggers = all('.upload-trigger', field);
-  // 每张已有图也带 .upload-trigger；真正的新增入口是最后一个（文案「上传图片」）。
-  // 外层 div 只认可信鼠标事件，需点它内部那个文本 span（合成事件可生效）。
   const trigger = triggers.find(t => textOf(t).includes('上传图片')) || triggers[triggers.length - 1];
   if (!trigger) throw new Error('详情页图片没有上传入口');
   const leaf = all('*', trigger).find(el => !el.children.length && textOf(el).includes('上传图片'));
   clickWithMouseEvents(leaf || trigger);
-  const dialog = await selectFolderInPicker(state.folderName);
-  const selected = await selectImagesByPrefix(DETAIL_PREFIX, payload.images.detail.length, dialog);
-  if (!selected && payload.images.detail.length) throw new Error('没有选中任何详情图');
+  // 抽屉打开后树是异步渲染的：等到树节点真正出现再交给后续步骤，
+  // 否则会把「抽屉存在但还没内容」当成已就绪。
+  const dialog = await waitFor(() => {
+    const d = pickerRoot();
+    return d && d.querySelector('.d-virtual-tree-node') ? d : null;
+  }, 60000);
+  if (!dialog) throw new Error('图片抽屉未出现');
+  return dialog;
+}
+
+function findCardByName(dialog, name) {
+  const scopes = [pickerRoot(), dialog].filter(Boolean);
+  for (const d of scopes) {
+    const card = all('.material-image-card', d).find(el => {
+      const img = el.querySelector('img.card-image');
+      return img && String(img.getAttribute('alt') || '') === name;
+    });
+    if (card) return card;
+  }
+  return null;
+}
+
+// 共用详情图：直接从图片空间根目录选中用户上传的那一张，不复制进商品文件夹。
+// 抽屉会记住上次选中的文件夹，所以先把根节点「我的图片」点回来；每轮都重试
+// 到真正看到图片卡片为止（抽屉/列表都是异步渲染的）。
+async function addSharedDetailImage() {
+  setStatus('正在添加共用详情图…');
+  const dialog = await openDetailPicker();
+  const atRoot = () => selectedFolderTexts(dialog).some(text => text.includes('我的图片'));
+  const selectedText = () => selectedFolderTexts(dialog).join(' / ').slice(0, 60);
+  let card = null;
+  let rootY = null;
+  for (let attempt = 0; attempt < 6 && !card; attempt += 1) {
+    card = findCardByName(dialog, SHARED_DETAIL_NAME);
+    if (card) break;
+    if (!atRoot()) {
+      // 点根节点标题会返回根目录（同时折叠树，下一步会重新展开）。若有 tooltip
+      // 盖在标题上会吃掉点击，先让 tooltip 不接收指针事件（纯装饰层）。
+      for (const tip of all('.d-popover-tooltip')) {
+        try { tip.style.pointerEvents = 'none'; } catch (_) { /* ignore */ }
+      }
+      const rootNode = folderNode('我的图片', dialog);
+      if (rootNode) {
+        try { rootY = Math.round(rootNode.getBoundingClientRect().top); } catch (_) { /* ignore */ }
+        if (!await trustedClicks([rootNode])) clickElement(rootNode);
+        await waitFor(atRoot, 4000, 200);
+      }
+    }
+    await delay(2000);
+  }
+  if (!card) {
+    appendLog('根目录未找到共用详情图 ' + SHARED_DETAIL_NAME + '（选中 ' + selectedText() + '，根节点 y=' + rootY + '），跳过');
+    const cancel = findByText('button', '取消', dialog);
+    if (cancel) clickElement(cancel);
+    await delay(400);
+    return false;
+  }
+  if (!await trustedClicks([card])) clickElement(card);
+  await delay(200);
   await confirmPicker(dialog);
+  await pace();
+  return true;
+}
+
+async function stepDetail() {
+  setStatus('正在清理默认详情图…');
+  await deleteAllDetailImages();
+  await addSharedDetailImage();
+  if (payload.images.detail.length) {
+    setStatus('正在上传详情图…');
+    await openDetailPicker();
+    const dialog = await selectFolderInPicker(state.folderName);
+    const selected = await selectImagesByPrefix(DETAIL_PREFIX, payload.images.detail.length, dialog);
+    if (!selected) throw new Error('没有选中任何详情图');
+    await confirmPicker(dialog);
+  }
   await saveState({ step: 'specs' });
   return 'specs';
 }
@@ -917,7 +1215,7 @@ async function fillPriceTable() {
   };
   // 多维规格时「价格及库存」由千帆按组合自动生成全部行，而 payload 只有
   // 颜色层规格图；售价统一用对标商品展示价，库存 9999，不受 skus.length 限制。
-  const commonPrice = (payload.skus[0] && payload.skus[0].price) || '';
+  const commonPrice = (payload.skus[0] && payload.skus[0].price) || payload.fallbackPrice || '';
   const priceMap = payload.priceMap || {};
   // 固定列里既可能是「颜色/尺码/行号」也可能是「颜色/行号/尺码」，
   // 不能靠第一个数字当尺码；用采集到的规格值集合精确匹配。
@@ -1040,28 +1338,32 @@ async function stepService() {
 
 async function stepSubmit() {
   setStatus('正在保存草稿…');
-  // 保存前最后补一次，避免前面步骤的异步重渲染把必填项/价格行清空。
-  await fillPriceTable();
-  await pace();
-  const saveBtn = await waitFor(() => {
-    const btn = all('button').find(el => textOf(el) === '保存草稿' && isVisible(el));
-    return btn || null;
-  }, 60000);
-  if (!saveBtn) throw new Error('找不到保存草稿按钮');
   const savedNow = () => {
     const body = textOf(doc().body);
     return /草稿成功|保存成功|已保存草稿/.test(body)
       || /\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ''));
   };
-  // 依次尝试可信点击、完整鼠标事件、普通 click，每种都验证是否真的保存。
-  for (const method of ['trusted', 'mouse', 'click']) {
-    if (savedNow()) break;
-    if (method === 'trusted') await trustedClicks([saveBtn]);
-    else if (method === 'mouse') clickWithMouseEvents(saveBtn);
-    else clickElement(saveBtn);
-    await waitFor(savedNow, 8000, 300);
+  // 页面偶发把价格行重渲染清空，保存时会提示「错误项请输入售价 / N 项必填」。
+  // 这种情况下重填价格再保存，最多 3 轮。
+  const invalidNow = () => /错误项|项必填|请输入售价/.test(textOf(doc().body));
+  let saved = savedNow();
+  for (let round = 0; round < 3 && !saved; round += 1) {
+    // 保存前最后补一次，避免前面步骤的异步重渲染把必填项/价格行清空。
+    await fillPriceTable();
+    await pace();
+    const saveBtn = await waitFor(() => all('button').find(el => textOf(el) === '保存草稿' && isVisible(el)) || null, 60000);
+    if (!saveBtn) throw new Error('找不到保存草稿按钮');
+    // 依次尝试可信点击、完整鼠标事件、普通 click，每种都验证是否真的保存。
+    for (const method of ['trusted', 'mouse', 'click']) {
+      if (savedNow()) break;
+      if (method === 'trusted') await trustedClicks([saveBtn]);
+      else if (method === 'mouse') clickWithMouseEvents(saveBtn);
+      else clickElement(saveBtn);
+      await waitFor(savedNow, 8000, 300);
+    }
+    saved = savedNow() || await waitFor(savedNow, 15000, 300);
+    if (!saved && invalidNow()) appendLog('保存草稿仍提示必填项，重填价格后重试');
   }
-  const saved = savedNow() || await waitFor(savedNow, 15000, 300);
   if (!saved) throw new Error('保存草稿未得到确认');
   appendLog('草稿已保存');
   // 按用户要求只到保存草稿为止；剩余必填项由人工在千帆补完后自行提交。

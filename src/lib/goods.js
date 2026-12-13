@@ -59,22 +59,41 @@ export function countGoodsSections(entries) {
   return counts;
 }
 
-export const GOODS_COMPRESS_MAX_BYTES = 3 * 1024 * 1024; // 主图压缩目标：3 MiB
+export const GOODS_COMPRESS_MAX_BYTES = 3 * 1024 * 1024; // 主图/SKU 压缩目标：3 MiB
+// 千帆上架时详情图的上限：5 MiB（以前不压缩）。
+export const GOODS_DETAIL_COMPRESS_MAX_BYTES = 5 * 1024 * 1024;
 // 从接近无损的高画质开始试：PNG 原图重新编码为 JPEG 时，高画质往往也远小于
-// 3MB（实测同一张 2000×2000 图 q0.98 仅 1.2MB），没必要一上来就降到 0.85。
+// 上限（实测同一张 2000×2000 图 q0.98 仅 1.2MB），没必要一上来就降到 0.85。
 export const JPEG_QUALITY_LADDER = Object.freeze([0.98, 0.95, 0.92, 0.88, 0.82, 0.75, 0.65, 0.55, 0.45]);
 // 尺寸压缩的渐进比例（在 JPEG 质量全部试完后启用，直到 ≤ 上限或到达下限）
 export const SCALE_DOWN_FACTOR = 0.85;
 export const SCALE_DOWN_MIN = 0.35;
 export const SCALE_DOWN_STEP = 0.15;
 
-// 是否需要重新压缩：主图与 SKU 图、开关打开、且当前字节数超限时为 true。
+// 各分区的字节上限：主图/SKU 3MiB，详情图 5MiB，其它不限制。
+export function goodsCompressLimitFor(section) {
+  if (section === 'main' || section === 'sku') return GOODS_COMPRESS_MAX_BYTES;
+  if (section === 'detail') return GOODS_DETAIL_COMPRESS_MAX_BYTES;
+  return 0;
+}
+
+// 下载功能的压缩判定：主图与 SKU 图、开关打开、且当前字节数超限时为 true。
 export function shouldCompressGoodsImage(section, byteLength, enabled) {
   if (!enabled) return false;
   if (section !== 'main' && section !== 'sku') return false;
   const size = Number(byteLength);
   if (!Number.isFinite(size) || size <= 0) return false;
   return size > GOODS_COMPRESS_MAX_BYTES;
+}
+
+// 上架千帆时的压缩判定：主图/SKU 超 3MiB、详情图超 5MiB。
+export function shouldCompressListingImage(section, byteLength, enabled = true) {
+  if (!enabled) return false;
+  const limit = goodsCompressLimitFor(section);
+  if (!limit) return false;
+  const size = Number(byteLength);
+  if (!Number.isFinite(size) || size <= 0) return false;
+  return size > limit;
 }
 
 export function scaledDimensions(width, height, factor) {

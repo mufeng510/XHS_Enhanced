@@ -630,11 +630,12 @@ async function packEntry(url, res, section, skuName) {
     if (blob) {
       const buffer = await blob.arrayBuffer();
       const compressed = new Uint8Array(buffer);
+      const outExt = blob.type === 'image/png' ? 'png' : 'jpg';
       if (compressed.length && compressed.length <= GOODS_COMPRESS_MAX_BYTES) {
-        return { entry: { ...common, bytes: compressed, ext: 'jpg', compressed: true, oversize: false } };
+        return { entry: { ...common, bytes: compressed, ext: outExt, compressed: true, oversize: false } };
       }
       if (compressed.length && compressed.length < bytes.length) {
-        return { entry: { ...common, bytes: compressed, ext: 'jpg', compressed: true, oversize: true } };
+        return { entry: { ...common, bytes: compressed, ext: outExt, compressed: true, oversize: true } };
       }
     }
     // Decode/re-encode failed or produced a larger file: keep the original

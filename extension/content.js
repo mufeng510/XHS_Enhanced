@@ -1475,15 +1475,29 @@
     return counts;
   }
   var GOODS_COMPRESS_MAX_BYTES = 3 * 1024 * 1024;
+  var GOODS_DETAIL_COMPRESS_MAX_BYTES = 5 * 1024 * 1024;
   var JPEG_QUALITY_LADDER = Object.freeze([0.98, 0.95, 0.92, 0.88, 0.82, 0.75, 0.65, 0.55, 0.45]);
   var SCALE_DOWN_FACTOR = 0.85;
   var SCALE_DOWN_MIN = 0.35;
+  function goodsCompressLimitFor(section) {
+    if (section === "main" || section === "sku") return GOODS_COMPRESS_MAX_BYTES;
+    if (section === "detail") return GOODS_DETAIL_COMPRESS_MAX_BYTES;
+    return 0;
+  }
   function shouldCompressGoodsImage(section, byteLength, enabled) {
     if (!enabled) return false;
     if (section !== "main" && section !== "sku") return false;
     const size = Number(byteLength);
     if (!Number.isFinite(size) || size <= 0) return false;
     return size > GOODS_COMPRESS_MAX_BYTES;
+  }
+  function shouldCompressListingImage(section, byteLength, enabled = true) {
+    if (!enabled) return false;
+    const limit = goodsCompressLimitFor(section);
+    if (!limit) return false;
+    const size = Number(byteLength);
+    if (!Number.isFinite(size) || size <= 0) return false;
+    return size > limit;
   }
   function scaledDimensions(width, height, factor) {
     const f = Number(factor);
@@ -1829,6 +1843,10 @@
     const limit = Math.max(1, Number(maxLength) || TITLE_MAX);
     return chars.length > limit ? chars.slice(0, limit).join("") : cleaned;
   }
+  function buildMonthFolderName(now) {
+    const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
+    return String(date.getFullYear()) + "-" + pad23(date.getMonth() + 1);
+  }
   function buildFolderName(title, exists, now) {
     const base = sanitizeFileName(title || "", "商品", FOLDER_NAME_MAX);
     if (!exists) return Array.from(base).slice(0, FOLDER_NAME_MAX).join("");
@@ -1993,6 +2011,8 @@
         detail: (src.images && Array.isArray(src.images.detail) ? src.images.detail : []).slice()
       },
       skus,
+      // 展示价兜底：SKU 采集失败时价格表仍能填上，草稿可保存（人工再核对）。
+      fallbackPrice: fallback,
       // 每个最细规格组合的售价（key 为规格值拼接，见 extractVariantPriceMap）。
       priceMap: src.priceMap && typeof src.priceMap === "object" ? Object.assign({}, src.priceMap) : {},
       variantBody: String(src.variantBody || ""),
@@ -2013,6 +2033,17 @@
     const index = LISTING_STEPS.indexOf(step);
     if (index < 0 || index >= LISTING_STEPS.length - 1) return "done";
     return LISTING_STEPS[index + 1];
+  }
+  function uploadFileStatus(texts, name, batchNames) {
+    const target = String(name || "");
+    if (!target) return null;
+    const names = (Array.isArray(batchNames) && batchNames.length ? batchNames : [target]).map((item) => String(item || "")).filter(Boolean);
+    const rows = (Array.isArray(texts) ? texts : []).map((text) => normalizeSpace(text)).filter((text) => text && text.length <= 400 && /上传成功|失败/.test(text));
+    const hits = rows.filter((text) => text.includes(target) && names.filter((other) => text.includes(other)).length === 1);
+    if (!hits.length) return null;
+    if (hits.some((text) => /上传成功/.test(text) && !/失败/.test(text))) return "ok";
+    if (hits.some((text) => /失败/.test(text))) return "failed";
+    return null;
   }
 
   // src/lib/goods-image.js
@@ -2130,7 +2161,8 @@
   function canvasToJpegBlob(canvas, quality) {
     return canvasToBlob2(canvas, "image/jpeg", quality);
   }
-  async function compressGoodsImageToLimit(bytes, root = null) {
+  async function compressGoodsImageToLimit(bytes, root = null, limit = GOODS_COMPRESS_MAX_BYTES) {
+    const maxBytes = Number(limit) > 0 ? Number(limit) : GOODS_COMPRESS_MAX_BYTES;
     const source = await createImageBitmapSafe(bytes, root);
     if (!source) return null;
     const { width, height } = sourceDimensions(source);
@@ -2141,6 +2173,7 @@
       }
       return null;
     }
+    const sourceIsPng = bytes && bytes.length ? sniffImageMimeFromBytes(bytes) === "image/png" : false;
     let bestBlob = null;
     const attempt = async (w, h) => {
       let canvas;
@@ -2157,6 +2190,25 @@
       const ctx = canvas.getContext("2d");
       if (!ctx) return null;
       try {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+      } catch (_) {
+      }
+      if (sourceIsPng) {
+        try {
+          ctx.drawImage(source, 0, 0, w, h);
+        } catch (_) {
+          return null;
+        }
+        const png = await canvasToBlob2(canvas, "image/png", void 0);
+        if (png) {
+          if (!bestBlob || png.size < bestBlob.size) bestBlob = png;
+          if (png.size <= maxBytes) return png;
+        }
+      }
+      try {
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, w, h);
         ctx.drawImage(source, 0, 0, w, h);
       } catch (_) {
         return null;
@@ -2165,7 +2217,7 @@
         const blob2 = await canvasToJpegBlob(canvas, quality);
         if (!blob2) continue;
         if (!bestBlob || blob2.size < bestBlob.size) bestBlob = blob2;
-        if (blob2.size <= GOODS_COMPRESS_MAX_BYTES) return blob2;
+        if (blob2.size <= maxBytes) return blob2;
       }
       return null;
     };
@@ -2737,11 +2789,12 @@
       if (blob) {
         const buffer = await blob.arrayBuffer();
         const compressed = new Uint8Array(buffer);
+        const outExt = blob.type === "image/png" ? "png" : "jpg";
         if (compressed.length && compressed.length <= GOODS_COMPRESS_MAX_BYTES) {
-          return { entry: { ...common, bytes: compressed, ext: "jpg", compressed: true, oversize: false } };
+          return { entry: { ...common, bytes: compressed, ext: outExt, compressed: true, oversize: false } };
         }
         if (compressed.length && compressed.length < bytes.length) {
-          return { entry: { ...common, bytes: compressed, ext: "jpg", compressed: true, oversize: true } };
+          return { entry: { ...common, bytes: compressed, ext: outExt, compressed: true, oversize: true } };
         }
       }
       return {
@@ -4448,6 +4501,9 @@
     getGoodsTitleFromDocument,
     GOODS_FORMAT_MODES,
     shouldCompressGoodsImage,
+    shouldCompressListingImage,
+    goodsCompressLimitFor,
+    GOODS_DETAIL_COMPRESS_MAX_BYTES,
     JPEG_QUALITY_LADDER,
     GOODS_COMPRESS_MAX_BYTES,
     SCALE_DOWN_FACTOR,
@@ -4489,6 +4545,7 @@
     FOLDER_NAME_MAX,
     buildListingTitle,
     buildFolderName,
+    buildMonthFolderName,
     listingStamp,
     extractSkuPrices,
     extractVariantPriceMap,
@@ -4499,6 +4556,7 @@
     extractProductTitle,
     toListingImageUrl,
     resolveSkuColorName,
+    uploadFileStatus,
     READ_ATTRIBUTES,
     SELECTORS
   });
