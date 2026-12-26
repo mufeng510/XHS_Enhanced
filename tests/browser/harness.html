@@ -68,6 +68,12 @@
           var FAKE_DETAIL_HTML = '<script>window.__INITIAL_STATE__={"note":{"noteDetailMap":{"noteimage0000000000000000000001":{"note":{"title":"夹具笔记","type":"normal","noteId":"noteimage0000000000000000000001","imageList":[{"urlDefault":"https://sns-webpic-qc.xhscdn.com/202611132144/553a05a514ffa1c204f875a3ac4c942a/1040g2sg100000000000000000000000000000aa01!nd_dft_wlteh_webp_3","urlPre":"","infoList":[]},{"urlDefault":"https://sns-webpic-qc.xhscdn.com/202611132144/553a05a514ffa1c204f875a3ac4c942a/1040g2sg200000000000000000000000000000bb02!nd_dft_wlteh_webp_3","urlPre":"","infoList":[]}]}}}}}</' + 'script>';
           return Promise.resolve({ ok: true, status: 200, contentType: 'text/html', text: FAKE_DETAIL_HTML });
         }
+        if (message && message.responseType === 'text' && /offer-detail-fixture\.js/.test(String((message && message.url) || ''))) {
+          // 1688 详情接口脚本文本（offer 面板 fixture）：var offer_details={"content":"<img …>"}
+          // 带两张图（一张 data-src 懒加载、一张 src），引号保持 JSON 转义形态。
+          var FAKE_OFFER_DETAIL = 'var offer_details={"content":"<img data-src=\\"//cbu01.alicdn.com/img/ibank/d9876.jpg\\"><img src=\\"//cbu01.alicdn.com/img/ibank/d9877.jpg\\">"};';
+          return Promise.resolve({ ok: true, status: 200, contentType: 'application/json', text: FAKE_OFFER_DETAIL });
+        }
         const url = String((message && message.url) || '');
         return Promise.resolve({ ok: false, status: 404, text: '{}', contentType: 'application/json' });
       };
@@ -94,13 +100,17 @@
               for (const key of wanted) if (Object.prototype.hasOwnProperty.call(store, key)) out[key] = store[key];
               return out;
             },
-            async set(patch) {
+            async set(patch, callback) {
               const changes = {};
               for (const [key, value] of Object.entries(patch)) {
                 changes[key] = { oldValue: store[key], newValue: value };
                 store[key] = value;
               }
               globalThis.chrome.storage.onChanged._emit(changes);
+              // MV3 callback form: real chrome.storage.local.set always invokes
+              // the callback (the offer/goods auto-list writeListingStorage
+              // awaits it); promise behavior is unchanged for existing callers.
+              if (typeof callback === 'function') callback();
             },
             async remove(keys) { for (const key of [].concat(keys)) delete store[key]; }
           },
@@ -127,6 +137,7 @@
     }());
   </script>
   <script src="../../extension/content.js"></script>
+  <script src="../../extension/offer1688.js"></script>
   <script src="harness.js"></script>
 </body>
 </html>

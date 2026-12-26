@@ -7,7 +7,7 @@
 // 下载/上架取字节走后台特权通道：*.alicdn.com 是 1688 图片 CDN，无 Referer
 // 要求，DNR 规则不用动（rules.json 仍恰好 2 条）。
 
-import { getRoot } from '../lib/env.ts';
+import { getRoot, isTestMode } from '../lib/env.ts';
 import { fetchBytes, fetchText } from '../lib/remote.ts';
 import type { FetchBytesResult } from '../lib/remote.ts';
 import { normalizeSpace } from '../lib/text.ts';
@@ -54,6 +54,10 @@ let offerId = '';
 // 详情脚本文本（detailUrl → fetchText）：页面加载即采缓存，下载/上架复用。
 let detailText = '';
 let detailTextFailed = false;
+// 测试 seam 的路由覆盖（content/index.ts 的 routeProvider 同款）：仅 isTestMode
+// 分支可写，boot/currentPathname 读它替代真实 location。
+let testRouteProvider: (() => string) | null = null;
+let bootedPathname = '';
 
 function setStatus(message: string): void {
   if (statusNode && statusNode.isConnected) statusNode.textContent = message || '';
@@ -92,6 +96,31 @@ function isOfferRoute(pathname: unknown): boolean {
 function getOfferIdFromPath(pathname: unknown): string {
   const match = OFFER_PATH_RE.exec(String(pathname || ''));
   return match && match[1] ? match[1] : '';
+}
+
+// 路由读取统一入口：测试覆盖优先（content/index.ts getCurrentRoute 同款），
+// 否则读真实 location.pathname。isOfferRoute / getOfferIdFromPath / pageUrl
+// 的路由输入全部走它。
+function currentPathname(): string {
+  if (isTestMode() && testRouteProvider) return String(testRouteProvider() || '');
+  return ROOT.location ? String(ROOT.location.pathname || '') : '';
+}
+
+// 上架 payload 的 pageUrl：测试模式给假路径（currentPathname），生产给真实 href；
+// 仅信息性字段，真机语义不变。
+function currentPageUrl(): string {
+  if (isTestMode()) return currentPathname();
+  return ROOT.location ? String(ROOT.location.href || '') : '';
+}
+
+// 一键上架的跳转出口：测试模式不真导航（否则会把 harness 页面带走），只把
+// 目标记到全局供断言；生产分支照旧 location.assign（goods.ts 同款语义）。
+function navigate(url: string): void {
+  if (isTestMode()) {
+    try { globalThis.__XHSE_LAST_NAVIGATION__ = url; } catch (_) { /* ignore */ }
+    return;
+  }
+  ROOT.location.assign(url);
 }
 
 function collectInlineScripts(): string[] {
@@ -137,7 +166,7 @@ function updateCountLabel(): void {
 // 脚本文本，异步经后台拉一次并缓存（下载/上架复用；失败留 0，下载时再试）。
 function rescan(): void {
   offerExtract = extractOfferData(collectInlineScripts());
-  offerId = getOfferIdFromPath(ROOT.location ? ROOT.location.pathname : '');
+  offerId = getOfferIdFromPath(currentPathname());
   detailText = '';
   detailTextFailed = false;
   updateCountLabel();
@@ -346,7 +375,7 @@ async function onAutoList(): Promise<void> {
       extract: offerExtract,
       detailText: detail.text,
       offerId,
-      pageUrl: ROOT.location ? String(ROOT.location.href || '') : '',
+      pageUrl: currentPageUrl(),
       title: pageOfferTitle()
     });
     if (!payload.images.main.length) {
@@ -362,8 +391,9 @@ async function onAutoList(): Promise<void> {
       [LISTING_STATE_KEY]: { step: 'folder', folderName: '', uploaded: {}, updatedAt: Date.now() },
       [LISTING_ABORT_KEY]: { stop: false }
     });
-    // 复用当前标签页跳转，避免后台新开标签造成多标签状态竞争（goods.ts 同款）。
-    ROOT.location.assign(ARK_PICTURE_SPACE_URL);
+    // 复用当前标签页跳转，避免后台新开标签造成多标签状态竞争（goods.ts 同款）；
+    // 测试模式下 navigate 只记录目标不真跳。
+    navigate(ARK_PICTURE_SPACE_URL);
   } catch (_) {
     setStatus('采集上架数据失败');
   } finally {
@@ -511,9 +541,19 @@ function removeOfferPanel(): void {
 }
 
 function boot(): void {
-  const pathname = ROOT.location ? String(ROOT.location.pathname || '') : '';
+  const pathname = currentPathname();
   // 防误注入：manifest matches 已限定 detail.1688.com/offer*，这里按路径双保险。
-  if (!isOfferRoute(pathname)) return;
+  // 测试 seam 的 setTestRoute 换路由时按新路由销毁/重建面板；生产是整页加载，
+  // boot 只在加载时跑一次，removeOfferPanel 都是空操作，行为不变。
+  if (!isOfferRoute(pathname)) {
+    removeOfferPanel();
+    bootedPathname = '';
+    return;
+  }
+  if (pathname !== bootedPathname) {
+    removeOfferPanel();
+    bootedPathname = pathname;
+  }
   ensureOfferPanel();
 }
 
@@ -528,6 +568,26 @@ function scheduleBoot(): void {
   // 永远建不出来。manifest 是 document_idle，正常不会走到这里；保留
   // DOMContentLoaded 重试守卫。
   try { doc.addEventListener('DOMContentLoaded', () => boot(), { once: true }); } catch (_) { /* ignore */ }
+}
+
+// ---- 测试 seam（harness 专用，复刻 content/index.ts 的 TEST_MODE 分支）-------
+// 生产环境 __XHS_ENHANCED_TEST_MODE__ 恒为 undefined，这段不参与生产行为。
+// harness 页面跑在 /search_result 而面板没有路由 observer：测试用 setTestRoute
+// 覆盖路由读取并手动驱动 boot/rescan，navigate 只记录目标而不真跳。
+
+if (isTestMode()) {
+  ROOT.__XHS_OFFER_TEST_API__ = {
+    setTestRoute(pathname: string) {
+      testRouteProvider = () => String(pathname || '');
+      boot();
+    },
+    clearTestRoute() {
+      testRouteProvider = null;
+      boot();
+    },
+    rescan,
+    navigate
+  };
 }
 
 scheduleBoot();

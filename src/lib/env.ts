@@ -6,6 +6,10 @@ declare global {
   // 仅类型声明，无任何运行时影响（esbuild 全部擦除）。
   var __XHS_ENHANCED_TEST_MODE__: boolean | undefined;
   var __XHS_ENHANCED_TEST_API__: unknown;
+  // offer 面板（offer1688.js 独立 bundle）的测试 seam 全局，同上仅类型声明。
+  var __XHS_OFFER_TEST_API__: unknown;
+  // 测试模式下 navigate 钩子记录的跳转目标（不真导航 harness 页面），断言用。
+  var __XHSE_LAST_NAVIGATION__: string | undefined;
   // background 的 SKU 钩子经 scripting.executeScript({world:'MAIN'}) 注入页面后，
   // 写在页面 window 上的安装标记。同样仅类型声明，无运行时影响。
   var __xhsSkuHookInstalled: boolean | undefined;

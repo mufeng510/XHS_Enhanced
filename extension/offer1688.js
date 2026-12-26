@@ -3,6 +3,9 @@
   function getRoot() {
     return globalThis;
   }
+  function isTestMode() {
+    return globalThis.__XHS_ENHANCED_TEST_MODE__ === true;
+  }
   function getChrome() {
     try {
       const candidate = globalThis.chrome;
@@ -898,6 +901,8 @@
   var offerId = "";
   var detailText = "";
   var detailTextFailed = false;
+  var testRouteProvider = null;
+  var bootedPathname = "";
   function setStatus(message) {
     if (statusNode && statusNode.isConnected) statusNode.textContent = message || "";
   }
@@ -927,6 +932,24 @@
   function getOfferIdFromPath(pathname) {
     const match = OFFER_PATH_RE.exec(String(pathname || ""));
     return match && match[1] ? match[1] : "";
+  }
+  function currentPathname() {
+    if (isTestMode() && testRouteProvider) return String(testRouteProvider() || "");
+    return ROOT.location ? String(ROOT.location.pathname || "") : "";
+  }
+  function currentPageUrl() {
+    if (isTestMode()) return currentPathname();
+    return ROOT.location ? String(ROOT.location.href || "") : "";
+  }
+  function navigate(url) {
+    if (isTestMode()) {
+      try {
+        globalThis.__XHSE_LAST_NAVIGATION__ = url;
+      } catch (_) {
+      }
+      return;
+    }
+    ROOT.location.assign(url);
   }
   function collectInlineScripts() {
     const doc = ROOT.document;
@@ -963,7 +986,7 @@
   }
   function rescan() {
     offerExtract = extractOfferData(collectInlineScripts());
-    offerId = getOfferIdFromPath(ROOT.location ? ROOT.location.pathname : "");
+    offerId = getOfferIdFromPath(currentPathname());
     detailText = "";
     detailTextFailed = false;
     updateCountLabel();
@@ -1143,7 +1166,7 @@
         extract: offerExtract,
         detailText: detail.text,
         offerId,
-        pageUrl: ROOT.location ? String(ROOT.location.href || "") : "",
+        pageUrl: currentPageUrl(),
         title: pageOfferTitle()
       });
       if (!payload.images.main.length) {
@@ -1157,7 +1180,7 @@
         [LISTING_STATE_KEY]: { step: "folder", folderName: "", uploaded: {}, updatedAt: Date.now() },
         [LISTING_ABORT_KEY]: { stop: false }
       });
-      ROOT.location.assign(ARK_PICTURE_SPACE_URL);
+      navigate(ARK_PICTURE_SPACE_URL);
     } catch (_) {
       setStatus("采集上架数据失败");
     } finally {
@@ -1290,8 +1313,16 @@
     inFlight = false;
   }
   function boot() {
-    const pathname = ROOT.location ? String(ROOT.location.pathname || "") : "";
-    if (!isOfferRoute(pathname)) return;
+    const pathname = currentPathname();
+    if (!isOfferRoute(pathname)) {
+      removeOfferPanel();
+      bootedPathname = "";
+      return;
+    }
+    if (pathname !== bootedPathname) {
+      removeOfferPanel();
+      bootedPathname = pathname;
+    }
     ensureOfferPanel();
   }
   function scheduleBoot() {
@@ -1305,6 +1336,20 @@
       doc.addEventListener("DOMContentLoaded", () => boot(), { once: true });
     } catch (_) {
     }
+  }
+  if (isTestMode()) {
+    ROOT.__XHS_OFFER_TEST_API__ = {
+      setTestRoute(pathname) {
+        testRouteProvider = () => String(pathname || "");
+        boot();
+      },
+      clearTestRoute() {
+        testRouteProvider = null;
+        boot();
+      },
+      rescan,
+      navigate
+    };
   }
   scheduleBoot();
 })();

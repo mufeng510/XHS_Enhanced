@@ -956,6 +956,134 @@
     assert(!document.getElementById('xhs-enhanced-goods-panel'), 'leaving goods-detail removes the panel');
   }
 
+  // 1688 铺货助手面板（offer1688.js 独立 bundle）：面板出现/采集计数/折叠/
+  // 下载 zip/一键上架三键 + navigate 钩子（不真跳）。fixture 用真机形状的
+  // window.context 内联脚本（extractOfferData 只扫脚本文本，不读 window）。
+  async function offerPanel() {
+    const offerApi = globalThis.__XHS_OFFER_TEST_API__;
+    assert(Boolean(offerApi), 'offer test API installed');
+    const offerStore = globalThis.__XHS_CHROME_STORE__;
+    // 1) harness 自身跑在非 offer 路由：面板绝不注入（manifest matches 之外的双保险）。
+    api.setTestRoute('/search_result');
+    await checkpoint();
+    assert(!document.getElementById('xhs-enhanced-offer-panel'), 'offer panel absent on non-offer route');
+    // 2) 切到 offer 路由：面板出现，标题 + 五个控件 id 齐全。
+    offerApi.setTestRoute('/offer/1099316833368.html');
+    await checkpoint();
+    const panel = document.getElementById('xhs-enhanced-offer-panel');
+    assert(Boolean(panel), 'offer panel appears on /offer/<id>.html route');
+    assert(panel.querySelector('.xhs-enhanced-offer-title span').textContent === '1688 铺货助手', 'offer panel title reads 1688 铺货助手');
+    assert(
+      document.getElementById('xhs-enhanced-offer-download') &&
+      document.getElementById('xhs-enhanced-offer-auto-list') &&
+      document.getElementById('xhs-enhanced-offer-collapse') &&
+      document.getElementById('xhs-enhanced-offer-count') &&
+      document.getElementById('xhs-enhanced-offer-status'),
+      'offer panel exposes download/auto-list/collapse/count/status controls'
+    );
+    assert(document.getElementById('xhs-enhanced-offer-count').textContent === '未采集到商品数据', 'count label starts empty before the fixture script');
+    // 3) 真机形状的 window.context 内联脚本：主图 2（dataJson.images）+
+    //    SKU 2（红色/白色，白图剥 .220x220 后缀去重仍 2 张）+ 详情图 2
+    //    （detailUrl → mock 文本里 offer_details.content 的两张 img）。
+    const context = {
+      result: {
+        data: {
+          Root: { fields: { dataJson: {
+            images: [
+              { fullPathImageURI: '//cbu01.alicdn.com/img/ibank/m1.jpg' },
+              { fullPathImageURI: '//cbu01.alicdn.com/img/ibank/m2.png' }
+            ],
+            skuModel: {
+              skuProps: [{ prop: '颜色', value: [
+                { name: '红色', imageUrl: '//cbu01.alicdn.com/img/ibank/red.jpg' },
+                { name: '白色', imageUrl: '//cbu01.alicdn.com/img/ibank/white.220x220.jpg' }
+              ] }],
+              skuInfoMap: {
+                红色: { price: '3.5', discountPrice: '2.98' },
+                白色: { price: '3.6' }
+              }
+            }
+          } } },
+          description: { fields: { detailUrl: 'https://desc.1688.com/offer-detail-fixture.js' } }
+        }
+      }
+    };
+    const fixtureScript = document.createElement('script');
+    fixtureScript.textContent = 'window.context = ' + JSON.stringify(context) + ';';
+    sandbox.appendChild(fixtureScript);
+    offerApi.rescan();
+    const countDeadline = Date.now() + 5000;
+    while (Date.now() < countDeadline) {
+      const text = document.getElementById('xhs-enhanced-offer-count').textContent;
+      if (text.includes('详情图 2')) break;
+      await delay(50);
+    }
+    assert(document.getElementById('xhs-enhanced-offer-count').textContent === '主图 2 · 详情图 2 · 规格 2', 'rescan reports 主图 2 · 详情图 2 · 规格 2 after the fixture', document.getElementById('xhs-enhanced-offer-count').textContent);
+    // 4) 折叠交互（goodsDetailDownload 同款断言）。
+    const collapseBtn = document.getElementById('xhs-enhanced-offer-collapse');
+    const bodyNode = panel.querySelector('.xhs-enhanced-offer-body');
+    assert(Boolean(bodyNode), 'offer panel wraps controls in a collapsible body');
+    collapseBtn.click();
+    await checkpoint();
+    assert(panel.classList.contains('xhs-enhanced-offer-collapsed'), 'offer collapse adds collapsed class');
+    assert(getComputedStyle(bodyNode).display === 'none', 'collapsed offer body is hidden');
+    assert(collapseBtn.getAttribute('aria-expanded') === 'false', 'offer collapse reports collapsed state');
+    collapseBtn.click();
+    await checkpoint();
+    assert(!panel.classList.contains('xhs-enhanced-offer-collapsed'), 'offer collapse expands again');
+    assert(getComputedStyle(bodyNode).display !== 'none', 'expanded offer body is visible');
+    assert(collapseBtn.getAttribute('aria-expanded') === 'true', 'offer collapse reports expanded state');
+    // 5) 下载铺货资料：2 主图 + 2 详情 + 2 SKU = 6 张；zip 名 1688_<标题>-<时间戳>.zip
+    //    （标题取 document.title，harness 标题无所谓，只断言前缀与格式）。
+    const anchorClicks = [];
+    const originalAnchorClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function recordOfferClick() { anchorClicks.push({ download: this.download }); };
+    document.getElementById('xhs-enhanced-offer-download').click();
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const status = document.getElementById('xhs-enhanced-offer-status');
+      if (status && /已下载|失败/.test(status.textContent)) break;
+      await delay(50);
+    }
+    HTMLAnchorElement.prototype.click = originalAnchorClick;
+    const offerStatus = document.getElementById('xhs-enhanced-offer-status');
+    assert(offerStatus && /已下载 6 张/.test(offerStatus.textContent), 'offer download packs 6 images (2 main + 2 detail + 2 SKU)', offerStatus ? offerStatus.textContent : '<none>');
+    assert(anchorClicks.length === 1, 'exactly one offer zip download triggered', `clicks=${anchorClicks.length}`);
+    assert(/^1688_.+-\d{8}_\d{4}\.zip$/.test((anchorClicks[0] && anchorClicks[0].download) || ''), 'offer zip filename follows 1688_<title>-<stamp>.zip template', anchorClicks[0] ? anchorClicks[0].download : '<none>');
+    // 6) 一键上架到千帆：payload / 状态 / 中止键写入 storage，跳转走 navigate
+    //    钩子（页面没真跳）。售价 = 基价 × 1.5（2.98→4.47、3.6→5.4）。
+    document.getElementById('xhs-enhanced-offer-auto-list').click();
+    const listDeadline = Date.now() + 5000;
+    while (Date.now() < listDeadline) {
+      if (globalThis.__XHSE_LAST_NAVIGATION__ && offerStore['xhs-enhanced:listing-abort']) break;
+      await delay(50);
+    }
+    const payload = offerStore['xhs-enhanced:listing-payload'];
+    assert(payload && payload.images.main.length === 2, 'listing payload carries 2 main images');
+    assert(payload && payload.images.detail.length === 2, 'listing payload carries 2 detail images');
+    assert(payload && payload.skus.length === 2, 'listing payload carries 2 SKU entries');
+    assert(payload && payload.skus[0].price === '4.47', 'first SKU price is 2.98×1.5 = 4.47', payload ? payload.skus[0].price : '<none>');
+    assert(payload && payload.skus[1].price === '5.4', 'second SKU price is 3.6×1.5 = 5.4', payload ? payload.skus[1].price : '<none>');
+    assert(payload && payload.goodsId === '1099316833368', 'listing payload goodsId comes from the offer path');
+    assert(offerStore['xhs-enhanced:listing-state'] && offerStore['xhs-enhanced:listing-state'].step === 'folder', 'listing state starts at the folder step');
+    assert(offerStore['xhs-enhanced:listing-abort'] && offerStore['xhs-enhanced:listing-abort'].stop === false, 'listing abort flag starts false');
+    assert(globalThis.__XHSE_LAST_NAVIGATION__ === 'https://ark.xiaohongshu.com/app-system/pictureSpace', 'auto-list targets the ark picture space via the navigation hook (recorded, not executed)', String(globalThis.__XHSE_LAST_NAVIGATION__));
+    assert(offerStatus && /已采集 2 主图 \/ 2 详情图 \/ 2 SKU/.test(offerStatus.textContent), 'auto-list status announces the captured counts', offerStatus ? offerStatus.textContent : '<none>');
+    // 7) 复位：离开 offer 路由 → removeOfferPanel 生效。
+    offerApi.setTestRoute('/search_result');
+    await checkpoint();
+    assert(!document.getElementById('xhs-enhanced-offer-panel'), 'leaving the offer route removes the panel');
+    // 8) 清理：fixture 脚本、listing 三键、navigate 记录、测试路由，不污染后续用例。
+    sandbox.replaceChildren();
+    await globalThis.chrome.storage.local.remove(['xhs-enhanced:listing-payload', 'xhs-enhanced:listing-state', 'xhs-enhanced:listing-abort']);
+    delete globalThis.__XHSE_LAST_NAVIGATION__;
+    offerApi.clearTestRoute();
+    assert(
+      !offerStore['xhs-enhanced:listing-payload'] && !offerStore['xhs-enhanced:listing-state'] && !offerStore['xhs-enhanced:listing-abort'],
+      'offer test cleans its storage keys'
+    );
+  }
+
   async function bodyObserverQuiescence() {
     api.setTestRoute('/search_result');
     const fallbackRoot = document.createElement('div'); fallbackRoot.id = 'sandbox';
@@ -992,6 +1120,7 @@
       await batchScopeModeAndInnerImages();
       await batchLayoutFlatMode();
       await goodsDetailDownload();
+      await offerPanel();
       await goodsSkuImages();
       await goodsSkuDomFallback();
       await goodsDetailStitch();
