@@ -272,3 +272,33 @@ test('normalizeForUpload keeps the original webp when decode fails', async () =>
   assert.equal(out.type, 'image/webp');
   assert.equal(out.bytes, webp, 'original bytes must pass through untouched');
 });
+
+test('normalizeForUpload re-checks the section limit after re-encoding (oversize PNG gets compressed)', async () => {
+  // C-2 审查 S1：webp→无损 PNG 常膨胀数倍；一张低于上限的 webp 重编码出
+  // 超限 PNG 时必须再走压缩管线，否则上传被拒且 3 轮重试同样超限 → 流程中止。
+  const LIMIT = 3 * 1024 * 1024;
+  const bigPng = new Uint8Array(LIMIT + 64);
+  bigPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); // PNG 魔数（压缩走无损优先分支）
+  const small = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]);
+  let convertCalls = 0;
+  class FakeCanvas {
+    constructor(width, height) { this.width = width; this.height = height; }
+    getContext() { return { drawImage() {}, fillRect() {}, imageSmoothingEnabled: true }; }
+    convertToBlob(options) {
+      convertCalls += 1;
+      // 第 1 次 = reencodeAsPng（超限大 PNG）；之后 = 压缩管线（小图）。
+      const payload = convertCalls === 1 ? bigPng : small;
+      return Promise.resolve(new Blob([payload], { type: (options && options.type) || 'image/png' }));
+    }
+  }
+  const api = loadListingBundle({
+    createImageBitmap: () => Promise.resolve({ width: 640, height: 480, close() {} }),
+    OffscreenCanvas: FakeCanvas
+  });
+  const webp = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 9, 9, 9, 9]);
+  const out = await api.normalizeForUpload(webp, 'image/webp', 'https://cbu01.alicdn.com/img/ibank/a.webp', 'main');
+  assert.ok(out, 'must produce an upload entry');
+  assert.ok(out.bytes.length <= LIMIT, 'result respects the main-section limit', `len=${out.bytes.length}`);
+  assert.deepEqual(Buffer.from(out.bytes), Buffer.from(small), 'final bytes come from the compression pass, not the oversized first encode');
+  assert.ok(convertCalls >= 2, 'the re-encoded product must go through the compression pipeline');
+});

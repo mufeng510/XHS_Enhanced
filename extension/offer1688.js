@@ -1047,13 +1047,16 @@
       if (blob) {
         const compressed = new Uint8Array(await blob.arrayBuffer());
         const outExt = blob.type === "image/png" ? ".PNG" : ".JPG";
+        if (compressed.length && compressed.length <= MAX_IMAGE_BYTES) {
+          return { item, name: renameEntryExt(item.name, outExt), bytes: compressed, compressed: true, oversize: false, compressFailed: false };
+        }
         if (compressed.length && compressed.length < bytes.length) {
-          return { item, name: renameEntryExt(item.name, outExt), bytes: compressed, compressed: true };
+          return { item, name: renameEntryExt(item.name, outExt), bytes: compressed, compressed: true, oversize: true, compressFailed: false };
         }
       }
-      return { item, name: item.name, bytes, compressed: false };
+      return { item, name: item.name, bytes, compressed: false, oversize: true, compressFailed: true };
     }
-    return { item, name: item.name, bytes, compressed: false };
+    return { item, name: item.name, bytes, compressed: false, oversize: false, compressFailed: false };
   }
   async function ensureDetailText() {
     if (detailText) return { text: detailText, failed: false };
@@ -1131,8 +1134,10 @@
       }
       setBusy(false);
       const compressedCount = fetched.filter((entry) => entry.compressed).length;
+      const oversizeCount = fetched.filter((entry) => entry.oversize).length;
       const details = [];
       if (compressedCount > 0) details.push("主图/SKU 已压缩 " + compressedCount + " 张");
+      if (oversizeCount > 0) details.push("主图/SKU " + oversizeCount + " 张仍超过 3MiB");
       if (detailFailed) details.push("详情图获取失败");
       if (offerExtract.droppedCount > 0) details.push("已忽略 " + offerExtract.droppedCount + " 个非图片空间链接");
       if (failed) details.push("失败 " + failed + " 张");

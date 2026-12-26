@@ -229,6 +229,10 @@ interface PackedOfferEntry {
   name: string;
   bytes: Uint8Array;
   compressed: boolean;
+  /** 压缩后仍超 3MiB（或压缩失败保原图），状态行单独报告（C-2 审查 S2） */
+  oversize: boolean;
+  /** 解码/重编码失败，保留原图 */
+  compressFailed: boolean;
 }
 
 // 重编码后扩展名可能与 URL 原扩展名不同（webp→PNG 等），条目名跟着换。
@@ -245,14 +249,20 @@ async function packOfferItem(item: DownloadItem, res: FetchBytesResult | null): 
     if (blob) {
       const compressed = new Uint8Array(await blob.arrayBuffer());
       const outExt = blob.type === 'image/png' ? '.PNG' : '.JPG';
+      // compressGoodsImageToLimit 压不进上限时返回最小产物（仍超限）——
+      // 与 goods.ts packEntry 同款三态：达限 / 缩小但仍超限 / 失败保原图
+      //（C-2 审查 S2：不再把「缩小但未达限」报成已压缩成功）。
+      if (compressed.length && compressed.length <= MAX_IMAGE_BYTES) {
+        return { item, name: renameEntryExt(item.name, outExt), bytes: compressed, compressed: true, oversize: false, compressFailed: false };
+      }
       if (compressed.length && compressed.length < bytes.length) {
-        return { item, name: renameEntryExt(item.name, outExt), bytes: compressed, compressed: true };
+        return { item, name: renameEntryExt(item.name, outExt), bytes: compressed, compressed: true, oversize: true, compressFailed: false };
       }
     }
-    // 解码/重编码失败或产物更大：保留原图并计数（K 只计成功压缩的）。
-    return { item, name: item.name, bytes, compressed: false };
+    // 解码/重编码失败或产物更大：保留原图并计数（goods.ts 同款）。
+    return { item, name: item.name, bytes, compressed: false, oversize: true, compressFailed: true };
   }
-  return { item, name: item.name, bytes, compressed: false };
+  return { item, name: item.name, bytes, compressed: false, oversize: false, compressFailed: false };
 }
 
 // 详情脚本文本：优先用页面加载时缓存的；没有再拉一次（加载时失败也重试，
@@ -338,9 +348,13 @@ async function startOfferPacking(items: DownloadItem[], detailFailed: boolean): 
       triggerCoverDownload(zipBlob, fileName);
     }
     setBusy(false);
+    // goods.ts 同款报表语义：compressed 计所有成功压缩（含缩小但仍超限），
+    // oversize 单独一行，避免「已压缩 N 张」掩盖未达限的图。
     const compressedCount = fetched.filter(entry => entry.compressed).length;
+    const oversizeCount = fetched.filter(entry => entry.oversize).length;
     const details: string[] = [];
     if (compressedCount > 0) details.push('主图/SKU 已压缩 ' + compressedCount + ' 张');
+    if (oversizeCount > 0) details.push('主图/SKU ' + oversizeCount + ' 张仍超过 3MiB');
     if (detailFailed) details.push('详情图获取失败');
     if (offerExtract.droppedCount > 0) details.push('已忽略 ' + offerExtract.droppedCount + ' 个非图片空间链接');
     if (failed) details.push('失败 ' + failed + ' 张');

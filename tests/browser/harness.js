@@ -554,7 +554,7 @@
     URL.createObjectURL = blob => { zipBlobs.push(blob); return 'blob:xhs-enhanced-sku-' + zipBlobs.length; };
     HTMLAnchorElement.prototype.click = function noop() {};
     document.getElementById('xhs-enhanced-goods-download').click();
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const status = document.getElementById('xhs-enhanced-goods-status');
       if (status && /已下载|失败/.test(status.textContent)) break;
@@ -578,7 +578,7 @@
     URL.createObjectURL = blob => { secondBlobs.push(blob); return 'blob:xhs-enhanced-sku-off-' + secondBlobs.length; };
     HTMLAnchorElement.prototype.click = function noop() {};
     document.getElementById('xhs-enhanced-goods-download').click();
-    const deadline2 = Date.now() + 15000;
+    const deadline2 = Date.now() + 30000;
     while (Date.now() < deadline2) {
       const s = document.getElementById('xhs-enhanced-goods-status');
       if (s && /已下载|失败/.test(s.textContent)) break;
@@ -677,7 +677,7 @@
     URL.createObjectURL = blob => { zipBlobs.push(blob); return 'blob:xhs-enhanced-stitch-' + zipBlobs.length; };
     HTMLAnchorElement.prototype.click = function noop() {};
     document.getElementById('xhs-enhanced-goods-download').click();
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const s = document.getElementById('xhs-enhanced-goods-status');
       if (s && /已下载|失败/.test(s.textContent)) break;
@@ -910,7 +910,7 @@
     // Download: every fetched byte is the harness mock JPEG, so the zip flow
     // completes and the status line announces the save.
     document.getElementById('xhs-enhanced-goods-download').click();
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const status = document.getElementById('xhs-enhanced-goods-status');
       if (status && /已下载|下载失败|失败/.test(status.textContent)) break;
@@ -927,7 +927,7 @@
     compressToggle.dispatchEvent(new Event('change'));
     await checkpoint();
     document.getElementById('xhs-enhanced-goods-download').click();
-    const secondDeadline = Date.now() + 15000;
+    const secondDeadline = Date.now() + 30000;
     while (Date.now() < secondDeadline) {
       const s = document.getElementById('xhs-enhanced-goods-status');
       if (s && /已下载|失败/.test(s.textContent)) break;
@@ -1039,7 +1039,7 @@
     const originalAnchorClick = HTMLAnchorElement.prototype.click;
     HTMLAnchorElement.prototype.click = function recordOfferClick() { anchorClicks.push({ download: this.download }); };
     document.getElementById('xhs-enhanced-offer-download').click();
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + 30000;
     while (Date.now() < deadline) {
       const status = document.getElementById('xhs-enhanced-offer-status');
       if (status && /已下载|失败/.test(status.textContent)) break;

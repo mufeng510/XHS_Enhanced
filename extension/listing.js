@@ -842,7 +842,10 @@
     const ext = extForImage(bytes, contentType, url, "png", ROOT);
     if (ext === "webp" || ext === "gif") {
       const png = await reencodeAsPng(bytes);
-      if (png) return png;
+      if (png) {
+        const relimited = await limitImageBytes(png.bytes, section);
+        return relimited || png;
+      }
     }
     const type = ext === "png" ? "image/png" : ext === "jpg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/jpeg";
     return { bytes, ext, type };

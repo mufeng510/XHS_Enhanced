@@ -490,7 +490,15 @@ async function normalizeForUpload(bytes: Uint8Array, contentType: unknown, url: 
   // 重编码失败时走下面的原样透传兜底。
   if (ext === 'webp' || ext === 'gif') {
     const png = await reencodeAsPng(bytes);
-    if (png) return png;
+    if (png) {
+      // C-2 审查修复：webp→无损 PNG 常膨胀数倍，重编码产物必须复查分区
+      // 体积上限（主图/SKU 3MB、详情图 5MB）——超限 PNG 直接上传会被图片
+      // 空间拒收，且重试同样超限导致整个上架中止。超限走同一条压缩管线；
+      // 压不进上限时退回重编码 PNG（格式正确，至少保住无损画质；与
+      // limitImageBytes 对非 webp 超限图的透传兜底语义一致）。
+      const relimited = await limitImageBytes(png.bytes, section);
+      return relimited || png;
+    }
   }
   const type = ext === 'png' ? 'image/png' : ext === 'jpg' ? 'image/jpeg'
     : ext === 'webp' ? 'image/webp' : 'image/jpeg';
