@@ -1,5 +1,5 @@
 (() => {
-  // src/lib/env.js
+  // src/lib/env.ts
   function getRoot() {
     return globalThis;
   }
@@ -22,12 +22,12 @@
     }
   }
 
-  // src/lib/text.js
+  // src/lib/text.ts
   function normalizeSpace(value) {
     return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
   }
 
-  // src/lib/pure.js
+  // src/lib/pure.ts
   var DEFAULT_THRESHOLD = 100;
   var SHARE_BASE = "https://www.xiaohongshu.com/";
   var XSEC_TOKEN_QUERY = "xsec_token";
@@ -444,7 +444,7 @@
     return { ok: true, value: text };
   }
 
-  // src/lib/settings.js
+  // src/lib/settings.ts
   var THRESHOLD_KEY = "xhs-enhanced:popular-threshold";
   var FOCUS_KEY = "xhs-enhanced:focus-popular";
   var BATCH_SCOPE_KEY = "xhs-enhanced:batch-scope";
@@ -675,7 +675,7 @@
     return { ok: true, value: batchLayoutCache, persisted: persist({ [BATCH_LAYOUT_KEY]: batchLayoutCache }) };
   }
 
-  // src/lib/remote.js
+  // src/lib/remote.ts
   var FETCH_MESSAGE = "xhs-enhanced:fetch";
   var COLLECT_NOTE_VIA_TAB_MESSAGE = "xhs-enhanced:collect-note-via-tab";
   var COLLECT_NOTE_MESSAGE = "xhs-enhanced:collect-note";
@@ -748,7 +748,7 @@
     };
   }
 
-  // src/lib/initial-state.js
+  // src/lib/initial-state.ts
   function createInitialStateResolver(documentRef) {
     let injected = null;
     let hasInjected = false;
@@ -856,7 +856,7 @@
     return null;
   }
 
-  // src/lib/cover.js
+  // src/lib/cover.ts
   var coverBlobCache = /* @__PURE__ */ new Map();
   var COVER_CACHE_LIMIT = 80;
   function cacheCoverBlob(url, blob) {
@@ -1148,7 +1148,7 @@
     }
   }
 
-  // src/lib/zip.js
+  // src/lib/zip.ts
   var MAX_ZIP_BYTES = 200 * 1024 * 1024;
   var LOCAL_HEADER_SIGNATURE = 67324752;
   var CENTRAL_SIGNATURE = 33639248;
@@ -1318,7 +1318,7 @@
     return out;
   }
 
-  // src/lib/selection.js
+  // src/lib/selection.ts
   var SELECTION_STORAGE_KEY = "xhs-enhanced:batch-selected";
   function validateSnapshot(entry) {
     if (!entry || typeof entry !== "object") return null;
@@ -1441,7 +1441,7 @@
     });
   }
 
-  // src/lib/goods.js
+  // src/lib/goods.ts
   var GOODS_ROUTE_RE = /^\/goods-detail\/[^/?#]+/;
   var IMAGE_CDN_HOST_RE = /(^|\.)xhscdn\.com$/i;
   var IMAGE_CDN_EXACT_HOSTS = /* @__PURE__ */ new Set(["ci.xiaohongshu.com", "img.xiaohongshu.com", "qimg.xiaohongshu.com"]);
@@ -1784,7 +1784,7 @@
     }
   }
 
-  // src/lib/listing.js
+  // src/lib/listing.ts
   var LISTING_PAYLOAD_KEY = "xhs-enhanced:listing-payload";
   var LISTING_STATE_KEY = "xhs-enhanced:listing-state";
   var LISTING_ABORT_KEY = "xhs-enhanced:listing-abort";
@@ -2046,7 +2046,7 @@
     return null;
   }
 
-  // src/lib/goods-image.js
+  // src/lib/goods-image.ts
   async function stitchDetailImages(entries, root = null) {
     const sources = [];
     try {
@@ -2237,7 +2237,7 @@
     return blob || bestBlob;
   }
 
-  // src/content/goods.js
+  // src/content/goods.ts
   var ROOT = getRoot();
   var PANEL_ID = "xhs-enhanced-goods-panel";
   var SCAN_BUTTON_ID = "xhs-enhanced-goods-scan";
@@ -3106,7 +3106,7 @@
     return currentImages.slice();
   }
 
-  // src/content/index.js
+  // src/content/index.ts
   var ROOT2 = getRoot();
   var TEST_MODE = isTestMode();
   var STYLE_ID = "xhs-enhanced-style";

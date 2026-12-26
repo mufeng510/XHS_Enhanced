@@ -6,8 +6,8 @@
 //   3. 按“去掉 query 与 !后缀 的 host+path”去重，保留分辨率更高的候选；
 //   4. 下载产物为单个 zip（含 info.txt 商品信息），而不是逐张触发下载；
 //   5. 高清格式可选：高清 PNG（默认）/ 原始格式 / JPEG q90。
-import { normalizeSpace } from './text.js';
-import { sanitizeFileName } from './zip.js';
+import { normalizeSpace } from './text';
+import { sanitizeFileName } from './zip';
 
 export const GOODS_ROUTE_RE = /^\/goods-detail\/[^/?#]+/;
 
@@ -33,10 +33,25 @@ const SECTION_DETAIL_SELECTOR = '[class*="graphic-detail"]';
 const SECTION_MAIN_SELECTOR = '[class*="layout-swiper"], [class*="layout-slide"], [class*="swiper"], [class*="scroll-x"], [class*="carousel-container"], [class*="carousel-image"], [class*="swiper-area"]';
 const DOCUMENT_POSITION_FOLLOWING = 4;
 
+// 分区与条目类型（仅供编译期，运行时无变化）。
+export type GoodsSection = 'main' | 'detail' | 'sku' | 'other';
+// 商品图条目：扫描/去重管线的输出，也是下载与 info.txt 的输入。
+export interface GoodsEntry {
+  url: string;
+  section: GoodsSection;
+  skuName?: string;
+}
+// planDetailImageGroups 的输入条目：宽高来自 CDN 元数据或解码后的像素尺寸。
+interface GoodsPlanEntry {
+  section?: unknown;
+  width?: unknown;
+  height?: unknown;
+}
+
 // 分类规则：① 落在 graphic-detail 容器内 → detail；② 命中主图轮播类名且位于
 // graphic-detail 边界之前（或页面无边界标记）→ main，之后则说明是推荐区里的
 // 轮播，归入 other；③ 无类名命中时按边界兜底：边界之前 main，之后 other。
-export function classifyGoodsSection(node, doc) {
+export function classifyGoodsSection(node: Element | null | undefined, doc?: Document | null): GoodsSection {
   if (!node || typeof node.closest !== 'function') return 'other';
   if (node.closest(SECTION_DETAIL_SELECTOR)) return 'detail';
   const scope = doc || (node.ownerDocument || null);
@@ -49,8 +64,8 @@ export function classifyGoodsSection(node, doc) {
   return beforeDetail ? 'main' : 'other';
 }
 
-export function countGoodsSections(entries) {
-  const counts = { main: 0, detail: 0, sku: 0, other: 0 };
+export function countGoodsSections(entries: Array<{ section?: unknown }> | null | undefined) {
+  const counts: Record<GoodsSection, number> = { main: 0, detail: 0, sku: 0, other: 0 };
   for (const entry of entries || []) {
     const section = entry && entry.section;
     if (section === 'main' || section === 'detail' || section === 'sku') counts[section] += 1;
@@ -71,14 +86,14 @@ export const SCALE_DOWN_MIN = 0.35;
 export const SCALE_DOWN_STEP = 0.15;
 
 // 各分区的字节上限：主图/SKU 3MiB，详情图 5MiB，其它不限制。
-export function goodsCompressLimitFor(section) {
+export function goodsCompressLimitFor(section: unknown): number {
   if (section === 'main' || section === 'sku') return GOODS_COMPRESS_MAX_BYTES;
   if (section === 'detail') return GOODS_DETAIL_COMPRESS_MAX_BYTES;
   return 0;
 }
 
 // 下载功能的压缩判定：主图与 SKU 图、开关打开、且当前字节数超限时为 true。
-export function shouldCompressGoodsImage(section, byteLength, enabled) {
+export function shouldCompressGoodsImage(section: unknown, byteLength: unknown, enabled: unknown): boolean {
   if (!enabled) return false;
   if (section !== 'main' && section !== 'sku') return false;
   const size = Number(byteLength);
@@ -87,7 +102,7 @@ export function shouldCompressGoodsImage(section, byteLength, enabled) {
 }
 
 // 上架千帆时的压缩判定：主图/SKU 超 3MiB、详情图超 5MiB。
-export function shouldCompressListingImage(section, byteLength, enabled = true) {
+export function shouldCompressListingImage(section: unknown, byteLength: unknown, enabled: boolean = true): boolean {
   if (!enabled) return false;
   const limit = goodsCompressLimitFor(section);
   if (!limit) return false;
@@ -96,14 +111,14 @@ export function shouldCompressListingImage(section, byteLength, enabled = true) 
   return size > limit;
 }
 
-export function scaledDimensions(width, height, factor) {
+export function scaledDimensions(width: unknown, height: unknown, factor: unknown): { width: number; height: number } {
   const f = Number(factor);
   const w = Math.max(1, Math.floor((Number(width) || 1) * (Number.isFinite(f) ? f : 1)));
   const h = Math.max(1, Math.floor((Number(height) || 1) * (Number.isFinite(f) ? f : 1)));
   return { width: w, height: h };
 }
 
-export function isGoodsDetailRoute(href) {
+export function isGoodsDetailRoute(href: unknown): boolean {
   const text = String(href || '');
   if (!text) return false;
   let pathname = text;
@@ -116,7 +131,7 @@ export function isGoodsDetailRoute(href) {
   return GOODS_ROUTE_RE.test(pathname);
 }
 
-export function getGoodsIdFromHref(href) {
+export function getGoodsIdFromHref(href: unknown): string {
   const text = String(href || '');
   let pathname = text;
   try {
@@ -129,7 +144,7 @@ export function getGoodsIdFromHref(href) {
   return match ? match[1] : '';
 }
 
-export function isXhsImageCdnUrl(url) {
+export function isXhsImageCdnUrl(url: unknown): boolean {
   try {
     const u = new URL(String(url || ''));
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
@@ -142,9 +157,9 @@ export function isXhsImageCdnUrl(url) {
 
 // Raw-text (HTML / JS chunk) URL extraction with conservative trimming.
 // Handles the common `\u002F` escaping used inside inline JSON payloads.
-export function extractUrlsFromText(text) {
+export function extractUrlsFromText(text: unknown): string[] {
   const source = String(text || '').replace(/\\u002[fF]/g, '/');
-  const out = [];
+  const out: string[] = [];
   const matches = source.match(URL_TEXT_RE) || [];
   for (const raw of matches) {
     const trimmed = raw.replace(TRAILING_JUNK_RE, '');
@@ -162,7 +177,7 @@ export function extractUrlsFromText(text) {
 // True when the URL is an image served by an XHS CDN host and is not an app
 // asset nor a decorative image. `includeDecorations` keeps decorative images
 // but still rejects JS/CSS/fonts and non-CDN origins.
-export function looksLikeGoodsImageUrl(url, options) {
+export function looksLikeGoodsImageUrl(url: unknown, options?: { includeDecorations?: boolean } | null): boolean {
   if (!isXhsImageCdnUrl(url)) return false;
   let u;
   try { u = new URL(String(url || '')); } catch (_) { return false; }
@@ -177,7 +192,7 @@ export function looksLikeGoodsImageUrl(url, options) {
 
 // Canonical key: strips the query string and a trailing `!...` edit suffix,
 // so the same underlying image at different widths/formats collapses.
-export function canonicalGoodsImageKey(url) {
+export function canonicalGoodsImageKey(url: unknown): string {
   try {
     const u = new URL(String(url || ''));
     const path = u.pathname.replace(/![^/]*$/, '');
@@ -191,7 +206,7 @@ export function canonicalGoodsImageKey(url) {
 // image: an imageView2 width param decides (higher = better); no width param
 // means the untransformed master file, which outranks any width-limited
 // derivative of itself. 1x1 tracking pixels rank lowest.
-export function rankGoodsImageCandidate(url) {
+export function rankGoodsImageCandidate(url: unknown): number {
   const text = String(url || '');
   const widthMatch = text.match(/\/w\/(\d{2,5})/);
   if (!widthMatch) return 4096;
@@ -200,9 +215,9 @@ export function rankGoodsImageCandidate(url) {
 
 // Dedupe by canonical key keeping the highest-ranked candidate. First-seen
 // order is preserved for stable output.
-export function dedupeGoodsImages(urls) {
-  const bestByKey = new Map();
-  const order = [];
+export function dedupeGoodsImages(urls: Array<unknown> | null | undefined): string[] {
+  const bestByKey = new Map<string, string>();
+  const order: string[] = [];
   for (const raw of urls || []) {
     const url = String(raw || '').trim();
     if (!url || !isXhsImageCdnUrl(url)) continue;
@@ -217,10 +232,10 @@ export function dedupeGoodsImages(urls) {
       bestByKey.set(key, url);
     }
   }
-  return order.map(key => bestByKey.get(key));
+  return order.map(key => bestByKey.get(key)!);
 }
 
-export function normalizeGoodsSection(value) {
+export function normalizeGoodsSection(value: unknown): GoodsSection {
   return value === 'main' || value === 'detail' || value === 'sku' ? value : 'other';
 }
 
@@ -229,9 +244,9 @@ export function normalizeGoodsSection(value) {
 // 保留就会看到“详情图_01 是上半截、详情图_02 是下半截”。据此规划拼接分组。
 export const GOODS_DETAIL_SLICE_HEIGHT = 1500;
 
-export function planDetailImageGroups(entries) {
+export function planDetailImageGroups(entries: Array<GoodsPlanEntry | null | undefined> | null | undefined): number[][] {
   const list = Array.isArray(entries) ? entries : [];
-  const groups = [];
+  const groups: number[][] = [];
   for (let i = 0; i < list.length; i += 1) {
     const item = list[i];
     const next = list[i + 1];
@@ -254,9 +269,9 @@ export function planDetailImageGroups(entries) {
 
 // SKU 预览图来自页面「选规格」接口；同一规格名 + 同一底层图片的重复项折叠，
 // 但故意不与主图/详情图去重——用户要的是每个规格单独一张文件。
-export function dedupeSkuEntries(entries) {
-  const seen = new Set();
-  const out = [];
+export function dedupeSkuEntries(entries: Array<{ skuName?: unknown; url?: unknown } | null | undefined> | null | undefined): GoodsEntry[] {
+  const seen = new Set<string>();
+  const out: GoodsEntry[] = [];
   for (const entry of entries || []) {
     const skuName = normalizeSpace(entry && entry.skuName).slice(0, 60);
     const url = String((entry && entry.url) || '').trim();
@@ -274,12 +289,12 @@ export function dedupeSkuEntries(entries) {
 // section seen wins for a canonical key; an 'other' section upgrades to a
 // known one when a better candidate arrives. URL quality still decides which
 // derivative is kept.
-export function collectGoodsImageEntries(domEntries, textUrls, options) {
-  const merged = [];
+export function collectGoodsImageEntries(domEntries: Array<{ url?: unknown; section?: unknown } | null | undefined> | null | undefined, textUrls: Array<unknown> | null | undefined, options: { includeDecorations?: boolean } | null | undefined): GoodsEntry[] {
+  const merged: GoodsEntry[] = [];
   for (const item of domEntries || []) {
     const url = String((item && item.url) || '').trim();
     if (!url) continue;
-    merged.push({ url, section: normalizeGoodsSection(item.section) });
+    merged.push({ url, section: normalizeGoodsSection(item!.section) });
   }
   for (const url of textUrls || []) {
     const clean = String(url || '').trim();
@@ -287,8 +302,8 @@ export function collectGoodsImageEntries(domEntries, textUrls, options) {
     merged.push({ url: clean, section: 'other' });
   }
   const filtered = merged.filter(item => looksLikeGoodsImageUrl(item.url, options));
-  const bestByKey = new Map();
-  const order = [];
+  const bestByKey = new Map<string, GoodsEntry>();
+  const order: string[] = [];
   for (const item of filtered) {
     const key = canonicalGoodsImageKey(item.url);
     const prev = bestByKey.get(key);
@@ -304,7 +319,7 @@ export function collectGoodsImageEntries(domEntries, textUrls, options) {
       bestByKey.set(key, { url: prev.url, section: mergedSection });
     }
   }
-  return order.map(key => bestByKey.get(key));
+  return order.map(key => bestByKey.get(key)!);
 }
 
 export const GOODS_FORMAT_MODES = Object.freeze([
@@ -317,7 +332,7 @@ export const GOODS_FORMAT_LABELS = Object.freeze({ png: '高清 PNG（imageView2
 
 // Userscript semantics: rewrite the image's query to force a full-size
 // re-encode. `original` drops the query entirely (best-effort master file).
-export function toHDGoodsUrl(url, mode) {
+export function toHDGoodsUrl(url: unknown, mode: unknown): string {
   const search = mode === 'original' ? '' : (mode === 'jpeg' ? '?imageView2/2/format/jpeg/q/90' : '?imageView2/2/format/png');
   try {
     const u = new URL(String(url || ''));
@@ -329,7 +344,7 @@ export function toHDGoodsUrl(url, mode) {
   }
 }
 
-export function extensionForMime(mime, fallback = 'png') {
+export function extensionForMime(mime: unknown, fallback: string = 'png'): string {
   const text = String(mime || '').toLowerCase();
   if (/jpeg|jpg/.test(text)) return 'jpg';
   if (/png/.test(text)) return 'png';
@@ -341,14 +356,14 @@ export function extensionForMime(mime, fallback = 'png') {
   return safe || 'png';
 }
 
-function pad2(value) {
+function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
 // `<商品标题>-YYYYMMDD_HHmm.zip`；分卷时追加 `_partK`。标题走文件系统安全清洗。
-export function buildGoodsZipFileName(now, title, partIndex = 0, partTotal = 1) {
+export function buildGoodsZipFileName(now: unknown, title: unknown, partIndex: number = 0, partTotal: number = 1): string {
   // Duck-typed date check: callers may pass a Date from another realm (vm).
-  const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
+  const date = (now && typeof (now as Date).getTime === 'function' && !Number.isNaN((now as Date).getTime())) ? (now as Date) : new Date();
   const stamp = String(date.getFullYear())
     + pad2(date.getMonth() + 1)
     + pad2(date.getDate())
@@ -360,7 +375,7 @@ export function buildGoodsZipFileName(now, title, partIndex = 0, partTotal = 1) 
   return partTotal > 1 ? `${base}_part${partIndex + 1}.zip` : `${base}.zip`;
 }
 
-export function buildGoodsImageFileName(index, ext, section) {
+export function buildGoodsImageFileName(index: unknown, ext: unknown, section: unknown): string {
   const seq = String((Number(index) || 0) + 1).padStart(2, '0');
   const safeExt = String(ext || 'png').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'png';
   const prefix = section === 'main' ? '主图' : section === 'detail' ? '详情图' : (section ? '其它' : '');
@@ -368,15 +383,37 @@ export function buildGoodsImageFileName(index, ext, section) {
 }
 
 // `SKU_<规格名>_<序号>.<ext>`，规格名保留中文、过滤文件系统非法字符。
-export function buildGoodsSkuImageFileName(skuName, index, ext) {
+export function buildGoodsSkuImageFileName(skuName: unknown, index: unknown, ext: unknown): string {
   const seq = String((Number(index) || 0) + 1).padStart(2, '0');
   const safeExt = String(ext || 'jpg').replace(/[^a-z0-9]/gi, '').toLowerCase() || 'jpg';
   const safeName = sanitizeFileName(skuName || '', '规格', 40) || '规格';
   return `SKU_${safeName}_${seq}.${safeExt}`;
 }
 
+// info.txt 的元信息形态（字段全部可缺省，与函数内逐项运行时探测对应）。
+// compressMain/compressSku 由 content/goods 的 compressStats() 构造。
+interface GoodsInfoMeta {
+  pageUrl?: string;
+  goodsId?: string;
+  title?: string;
+  scannedAt?: string;
+  count?: number;
+  mode?: string;
+  sections?: unknown;
+  skus?: unknown;
+  compressMain?: CompressStats | null;
+  compressSku?: CompressStats | null;
+  stitched?: number;
+}
+interface CompressStats {
+  enabled?: unknown;
+  compressed?: unknown;
+  oversize?: unknown;
+  failed?: unknown;
+}
+
 // info.txt 随压缩包一起导出的商品元信息。
-export function buildGoodsInfoText(meta) {
+export function buildGoodsInfoText(meta: GoodsInfoMeta | null | undefined): string {
   const m = meta || {};
   const lines = [
     '小红书商品高清图',
@@ -385,13 +422,13 @@ export function buildGoodsInfoText(meta) {
     '商品标题：' + (m.title || ''),
     '扫描时间：' + (m.scannedAt || ''),
     '图片数量：' + (Number(m.count) || 0),
-    '高清格式：' + (GOODS_FORMAT_LABELS[m.mode] || m.mode || ''),
+    '高清格式：' + ((GOODS_FORMAT_LABELS as Record<string, string>)[m.mode as string] || m.mode || ''),
     '来源：小红书商品详情页（由“小红书网页版增强”扩展批量导出）'
   ];
-  const sections = m.sections && typeof m.sections === 'object' ? m.sections : null;
+  const sections = m.sections && typeof m.sections === 'object' ? (m.sections as Record<string, unknown>) : null;
   if (sections) {
     const parts = [];
-    for (const section of ['main', 'detail', 'sku', 'other']) {
+    for (const section of ['main', 'detail', 'sku', 'other'] as const) {
       const n = Number(sections[section]) || 0;
       if (n > 0) parts.push(GOODS_SECTION_LABELS[section] + ' ' + n + ' 张');
     }
@@ -409,7 +446,7 @@ export function buildGoodsInfoText(meta) {
     }
     lines.splice(sourceAt >= 0 ? sourceAt : lines.length, 0, ...skuLines);
   }
-  const addCompressLine = (label, meta) => {
+  const addCompressLine = (label: string, meta: CompressStats | null | undefined) => {
     if (!meta || typeof meta !== 'object') return;
     const pieces = [label + '压缩：' + (meta.enabled ? '开启（目标 ≤3MB）' : '关闭')];
     if (Number(meta.compressed) > 0) pieces.push('已压缩 ' + Number(meta.compressed) + ' 张');
@@ -426,7 +463,7 @@ export function buildGoodsInfoText(meta) {
   return lines.join('\n') + '\n';
 }
 
-export function getGoodsTitleFromDocument(documentRef) {
+export function getGoodsTitleFromDocument(documentRef: Document | null | undefined): string {
   try {
     const doc = documentRef || (typeof document !== 'undefined' ? document : null);
     const raw = doc && doc.title ? String(doc.title) : '';

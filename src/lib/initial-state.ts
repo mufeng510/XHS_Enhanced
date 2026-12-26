@@ -2,18 +2,18 @@
 // in an isolated world and cannot see window.__INITIAL_STATE__, so the object is
 // recovered from the inline <script> payloads in the DOM (parsed, never eval'd).
 // When the bulk walk finds nothing, we fall back to the regexes on script text.
-import { isTestMode, getRoot } from './env.js';
+import { isTestMode, getRoot } from './env';
 import {
   collectTokensFromStateObject,
   findTokenForNoteIdInState,
   parseInitialStateFromScriptText
-} from './pure.js';
+} from './pure';
 
-export function createInitialStateResolver(documentRef) {
-  let injected = null; // test seam: setTestInitialState()
+export function createInitialStateResolver(documentRef: () => Document | null) {
+  let injected: any = null; // test seam: setTestInitialState()
   let hasInjected = false;
-  let initialStateCache; // undefined = not read yet; null = unavailable
-  let fallbackTokenMap = null;
+  let initialStateCache: any; // undefined = not read yet; null = unavailable
+  let fallbackTokenMap: Record<string, string> | null = null;
   let fallbackTokenChecked = false;
 
   function getStateObject() {
@@ -33,7 +33,7 @@ export function createInitialStateResolver(documentRef) {
     clearInitialStateCache();
   }
 
-  function extractTokenForNoteIdFromScriptText(noteId) {
+  function extractTokenForNoteIdFromScriptText(noteId: string) {
     if (!noteId) return '';
     const doc = documentRef();
     if (!doc || !doc.querySelectorAll) return '';
@@ -69,9 +69,9 @@ export function createInitialStateResolver(documentRef) {
     return map;
   }
 
-  function getFallbackTokenForNoteId(noteId) {
+  function getFallbackTokenForNoteId(noteId: string): string {
     if (!noteId) return '';
-    if (!fallbackTokenMap) fallbackTokenMap = Object.create(null);
+    if (!fallbackTokenMap) fallbackTokenMap = Object.create(null) as Record<string, string>;
     // Include negative cache so missing tokens do not rescan the huge state tree on every click.
     if (Object.prototype.hasOwnProperty.call(fallbackTokenMap, noteId)) return fallbackTokenMap[noteId] || '';
 
@@ -107,7 +107,7 @@ export function createInitialStateResolver(documentRef) {
     clearFallbackTokenCache,
     clearInitialStateCache,
     getStateObject,
-    setTestInitialState(value) {
+    setTestInitialState(value: unknown) {
       injected = value || null;
       hasInjected = value != null;
       clearFallbackTokenCache();
@@ -115,7 +115,7 @@ export function createInitialStateResolver(documentRef) {
   };
 }
 
-export function readInitialStateFromDocument(doc) {
+export function readInitialStateFromDocument(doc: Document | null | undefined): any {
   if (!doc || !doc.querySelectorAll) return null;
   try {
     const scripts = doc.querySelectorAll('script:not([src])');

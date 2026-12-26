@@ -3,11 +3,11 @@
 //     need host permissions; CDN hotlink checks need a rewritten Referer).
 //     Binary payloads travel base64-encoded.
 //  2. Nothing else. No remote state, no analytics, no bookkeeping.
-import { FETCH_MESSAGE, COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } from '../lib/remote.js';
+import { FETCH_MESSAGE, COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } from '../lib/remote';
 import {
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
   LISTING_INSTALL_SKU_HOOK_MESSAGE
-} from '../lib/listing.js';
+} from '../lib/listing';
 
 const MAX_BODY_BYTES = 32 * 1024 * 1024; // 32 MiB cap for cover downloads/copies
 // Static allow-list: read-only image fetches from the XHS CDN family. Anything
@@ -19,7 +19,7 @@ const MAX_BODY_BYTES = 32 * 1024 * 1024; // 32 MiB cap for cover downloads/copie
 const STATIC_EXACT_HOSTS = new Set(['ci.xiaohongshu.com', 'img.xiaohongshu.com', 'qimg.xiaohongshu.com']);
 const SAFE_METHODS = new Set(['GET', 'HEAD']);
 
-function hostOf(url) {
+function hostOf(url: string): string {
   try {
     return new URL(url).hostname.toLowerCase();
   } catch (_) {
@@ -27,7 +27,7 @@ function hostOf(url) {
   }
 }
 
-function isStaticCdn(url, method) {
+function isStaticCdn(url: string, method: string): boolean {
   if (!SAFE_METHODS.has(method)) return false;
   if (!/^https:\/\//i.test(url)) return false;
   if (STATIC_EXACT_HOSTS.has(hostOf(url))) return true;
@@ -35,7 +35,7 @@ function isStaticCdn(url, method) {
   return /^https:\/\/(?:[a-z0-9-]+\.)+xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url) || /^https:\/\/xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url);
 }
 
-function originPattern(url) {
+function originPattern(url: string): string {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
@@ -45,7 +45,7 @@ function originPattern(url) {
   }
 }
 
-async function isAllowed(url, method) {
+async function isAllowed(url: string, method: string): Promise<boolean> {
   if (isStaticCdn(url, method)) return true;
   const pattern = originPattern(url);
   if (!pattern) return false;
@@ -56,18 +56,20 @@ async function isAllowed(url, method) {
   }
 }
 
-function base64FromBuffer(buffer) {
+function base64FromBuffer(buffer: ArrayBuffer): string {
   const bytes = new Uint8Array(buffer);
   const chunk = 0x8000;
   let binary = '';
   for (let offset = 0; offset < bytes.length; offset += chunk) {
     const slice = bytes.subarray(offset, Math.min(offset + chunk, bytes.length));
-    binary += String.fromCharCode.apply(null, slice);
+    // subarray 的结果是 Uint8Array 而非 number[]，apply 的类型签名只认数组；
+    // 运行时 apply 接受一切类数组，断言仅为编译期（bundle 中被擦除）。
+    binary += String.fromCharCode.apply(null, slice as unknown as number[]);
   }
   return btoa(binary);
 }
 
-function contentLengthOf(response) {
+function contentLengthOf(response: Response): number {
   try {
     const header = response.headers && typeof response.headers.get === 'function' ? response.headers.get('content-length') : null;
     const size = Number(header);
@@ -77,7 +79,20 @@ function contentLengthOf(response) {
   }
 }
 
-async function handleFetch(request, sender) {
+// FETCH_MESSAGE 的请求形态（字段全部可缺省，函数内逐项运行时探测）。
+interface FetchHandlerRequest {
+  url?: unknown;
+  method?: unknown;
+  headers?: unknown;
+  timeout?: unknown;
+  responseType?: unknown;
+  data?: unknown;
+}
+
+async function handleFetch(
+  request: FetchHandlerRequest,
+  sender: chrome.runtime.MessageSender | undefined
+) {
   // Defence in depth: this extension has no externally_connectable, but never
   // serve another extension or a web page.
   const runtimeId = chrome.runtime && chrome.runtime.id;
@@ -92,12 +107,14 @@ async function handleFetch(request, sender) {
   if (!(await isAllowed(url, method))) {
     return { ok: false, status: 0, error: 'permission' };
   }
-  const headers = request.headers && typeof request.headers === 'object' ? request.headers : {};
+  const headers = request.headers && typeof request.headers === 'object'
+    ? (request.headers as Record<string, string>)
+    : {};
   const timeout = Number(request.timeout) > 0 ? Math.min(Number(request.timeout), 60000) : 20000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
-    const fetchInit = {
+    const fetchInit: RequestInit = {
       method,
       headers,
       credentials: 'include',
@@ -131,7 +148,10 @@ async function handleFetch(request, sender) {
       error: response.ok ? '' : 'http'
     };
   } catch (error) {
-    const aborted = error && (error.name === 'AbortError' || error.code === 20);
+    const aborted = error && (
+      (error as { name?: string }).name === 'AbortError' ||
+      (error as { code?: number }).code === 20
+    );
     return { ok: false, status: 0, error: aborted ? 'timeout' : 'network' };
   } finally {
     clearTimeout(timer);
@@ -143,11 +163,16 @@ async function handleFetch(request, sender) {
 // drift), open the note in a background tab where the content script parses
 // its own DOM and answers by message. The tab is always removed afterwards.
 // chrome.tabs.create/remove need no "tabs" permission; no tab.url is read.
-function sleep(ms) {
+function sleep(ms: number): Promise<void> {
   return new Promise(resolve => { setTimeout(resolve, ms); });
 }
 
-async function handleCollectNoteViaTab(request) {
+// COLLECT_NOTE_VIA_TAB_MESSAGE 的请求形态（函数内逐项探测）。
+interface CollectViaTabRequest {
+  link?: unknown;
+}
+
+async function handleCollectNoteViaTab(request: CollectViaTabRequest | null | undefined) {
   const link = String((request && request.link) || '');
   if (!/^https:\/\/(?:[a-z0-9-]+\.)+xiaohongshu\.com\//i.test(link)) {
     return { ok: false, error: 'forbidden' };
@@ -164,7 +189,7 @@ async function handleCollectNoteViaTab(request) {
   }
   const tabId = tab && typeof tab.id === 'number' ? tab.id : null;
   if (tabId == null) {
-    try { if (tabsApi.remove) await tabsApi.remove(tab.id); } catch (_) {}
+    try { if (tabsApi.remove) await tabsApi.remove(tab.id!); } catch (_) {}
     return { ok: false, error: 'tab-create-failed' };
   }
   try {
@@ -199,7 +224,7 @@ async function handleCollectNoteViaTab(request) {
 // no default_popup, so chrome.action.onClicked fires instead. openOptionsPage
 // is the standard MV3 path; tabs.create(options.html) is a defensive fallback
 // on browsers where it is missing (no "tabs" permission is required either way).
-function openOptionsPageFromBackground() {
+function openOptionsPageFromBackground(): void {
   try {
     const runtime = chrome.runtime;
     if (runtime && typeof runtime.openOptionsPage === 'function') {
@@ -248,7 +273,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       world: 'MAIN',
       func: items => {
         const inputs = document.querySelectorAll('input[type=file]');
-        const input = inputs[inputs.length - 1];
+        const input = inputs[inputs.length - 1] as HTMLInputElement | undefined;
         if (!input) return false;
         const dt = new DataTransfer();
         for (const it of items) {
@@ -280,7 +305,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       func: () => {
         if (window.__xhsSkuHookInstalled) return true;
         window.__xhsSkuHookInstalled = true;
-        function send(body) {
+        function send(body: string) {
           try { window.postMessage({ __xhsEnhancedSku: true, body: body }, '*'); } catch (e) {}
           try {
             document.documentElement.setAttribute('data-xhs-variant-body', body);
@@ -290,13 +315,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           } catch (e) {}
         }
         const xhrName = String.fromCharCode(88, 77, 76) + 'Http' + 'Request';
-        const XhrCtor = window[xhrName];
+        // 动态键名取回的构造器 + 猴子补丁的 this 只能如实标注为 any（类型层，
+        // 不影响运行时；该函数会被序列化注入页面 MAIN world）。
+        const XhrCtor = (window as unknown as { [key: string]: any })[xhrName];
         const Open = XhrCtor.prototype.open;
-        XhrCtor.prototype.open = function (method, url) {
+        XhrCtor.prototype.open = function (this: any, method: string, url: string) {
           try {
             if (String(url || '').indexOf('/toc/variant') >= 0) {
               this.__xhsSkuUrl = String(url);
-              this.addEventListener('load', function () {
+              this.addEventListener('load', function (this: any) {
                 try { if (this.responseText) send(this.responseText); } catch (e) {}
               });
             }
@@ -305,8 +332,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         };
         const NativeFetch = window.fetch;
         if (typeof NativeFetch === 'function') {
-          window.fetch = function (input, init) {
-            const p = NativeFetch.apply(this, arguments);
+          window.fetch = function (this: any, input: any, init: any) {
+            const p = NativeFetch.apply(this, arguments as unknown as Parameters<typeof fetch>);
             try {
               const u = String((input && input.url) || input || '');
               if (u.indexOf('/toc/variant') >= 0) {
@@ -334,7 +361,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
     const target = { tabId };
-    const detach = ok => {
+    const detach = (ok: boolean) => {
       try { api.debugger.detach(target, () => sendResponse({ ok })); }
       catch (_) { sendResponse({ ok }); }
     };

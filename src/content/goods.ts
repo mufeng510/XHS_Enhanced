@@ -4,8 +4,8 @@
 //          过滤 JS/CSS/字体/头像/表情，并按「去参数化 host+path」去重保留高分辨率候选；
 //   下载 = 单个 zip（stored + info.txt 商品信息），走后台特权通道取字节，
 //          超 200MB 自动分卷；PNG 默认不重编码，原样落盘。
-import { getRoot } from '../lib/env.js';
-import { normalizeSpace } from '../lib/text.js';
+import { getRoot } from '../lib/env';
+import { normalizeSpace } from '../lib/text';
 import {
   isGoodsDetailRoute,
   getGoodsIdFromHref,
@@ -22,8 +22,8 @@ import {
   getGoodsTitleFromDocument,
   extensionForMime,
   GOODS_FORMAT_MODES
-} from '../lib/goods.js';
-import { pickLargestFromSrcset, sniffImageMimeFromBytes } from '../lib/pure.js';
+} from '../lib/goods';
+import { pickLargestFromSrcset, sniffImageMimeFromBytes } from '../lib/pure';
 import {
   shouldCompressGoodsImage,
   JPEG_QUALITY_LADDER,
@@ -34,14 +34,15 @@ import {
   dedupeSkuEntries,
   buildGoodsSkuImageFileName,
   planDetailImageGroups
-} from '../lib/goods.js';
-import { fetchBytes } from '../lib/remote.js';
-import { buildZip, splitZipEntries, MAX_ZIP_BYTES } from '../lib/zip.js';
-import { triggerCoverDownload } from '../lib/cover.js';
+} from '../lib/goods';
+import type { GoodsEntry, GoodsSection } from '../lib/goods';
+import { fetchBytes } from '../lib/remote';
+import { buildZip, splitZipEntries, MAX_ZIP_BYTES } from '../lib/zip';
+import { triggerCoverDownload } from '../lib/cover';
 import {
   extForImage, createImageBitmapSafe, sourceDimensions,
   imageSize, canvasToBlob, compressGoodsImageToLimit, stitchDetailImages
-} from '../lib/goods-image.js';
+} from '../lib/goods-image';
 import {
   LISTING_PAYLOAD_KEY, LISTING_INSTALL_SKU_HOOK_MESSAGE,
   LISTING_STATE_KEY, LISTING_ABORT_KEY, ARK_PICTURE_SPACE_URL,
@@ -52,7 +53,7 @@ import {
   extractProductTitle,
   toListingImageUrl,
   resolveSkuColorName
-} from '../lib/listing.js';
+} from '../lib/listing';
 
 const ROOT = getRoot();
 
@@ -76,34 +77,35 @@ const COUNT_EMPTY = '未扫描';
 const COUNT_NONE = '未发现小红书商品图片';
 const COUNT_FOUND_PREFIX = '发现高清图片：';
 
-let panel = null;
-let countNode = null;
-let statusNode = null;
-let scanButton = null;
-let downloadButton = null;
-let formatSelect = null;
-let decorToggle = null;
-let compressToggle = null;
-let skuToggle = null;
-let collapseButton = null;
-let autoListButton = null;
+// 面板控件的模块级引用（buildPanel 赋值、removeGoodsPanel 清空）。
+let panel: HTMLDivElement | null = null;
+let countNode: HTMLParagraphElement | null = null;
+let statusNode: HTMLParagraphElement | null = null;
+let scanButton: HTMLButtonElement | null = null;
+let downloadButton: HTMLButtonElement | null = null;
+let formatSelect: HTMLSelectElement | null = null;
+let decorToggle: HTMLInputElement | null = null;
+let compressToggle: HTMLInputElement | null = null;
+let skuToggle: HTMLInputElement | null = null;
+let collapseButton: HTMLButtonElement | null = null;
+let autoListButton: HTMLButtonElement | null = null;
 let lastVariantBody = '';
 // Collapse state lives at module scope so it survives SPA route changes that
 // destroy and rebuild the panel (but resets on a full page reload).
 let panelCollapsed = false;
-let pendingSkuResolve = null;
+let pendingSkuResolve: ((body: string) => void) | null = null;
 let skuMessageBound = false;
-let observer = null;
-let rescanTimer = null;
-let autoScanTimer = null;
-let currentImages = [];
+let observer: MutationObserver | null = null;
+let rescanTimer: number | null = null;
+let autoScanTimer: number | null = null;
+let currentImages: GoodsEntry[] = [];
 let includeDecorations = false;
 let formatMode = 'png';
 let compressMainEnabled = true; // 主图压缩到 3MB 以内（默认开，可关）
 let skuEnabled = true; // 下载时抓取 SKU 规格图（默认开，可关）
 let inFlight = false;
 
-function utf8Bytes(text) {
+function utf8Bytes(text: unknown): Uint8Array {
   const source = String(text == null ? '' : text);
   if (typeof TextEncoder !== 'undefined') {
     try { return new TextEncoder().encode(source); } catch (_) { /* fall through */ }
@@ -118,27 +120,27 @@ function utf8Bytes(text) {
   return new Uint8Array(bytes);
 }
 
-function setStatus(message) {
+function setStatus(message: string): void {
   if (statusNode && statusNode.isConnected) statusNode.textContent = message || '';
 }
 
-function formatSectionCounts(counts) {
+function formatSectionCounts(counts: Record<string, number>): string {
   const parts = [];
-  for (const section of ['main', 'detail', 'sku', 'other']) {
+  for (const section of ['main', 'detail', 'sku', 'other'] as const) {
     const n = counts[section] || 0;
     if (n > 0) parts.push(GOODS_SECTION_LABELS[section] + ' ' + n);
   }
   return parts.join(' · ');
 }
 
-function updateCountLabel() {
+function updateCountLabel(): void {
   if (!countNode || !countNode.isConnected) return;
   countNode.textContent = currentImages.length
     ? COUNT_FOUND_PREFIX + formatSectionCounts(countGoodsSections(currentImages)) + ' 张'
     : COUNT_NONE;
 }
 
-function setBusy(busy) {
+function setBusy(busy: boolean): void {
   inFlight = busy;
   if (scanButton) scanButton.disabled = busy;
   if (downloadButton) downloadButton.disabled = busy;
@@ -147,7 +149,7 @@ function setBusy(busy) {
 
 // Collapse/expand the panel so it occupies minimal space on the goods page.
 // Only the header (title + toggle) stays visible when collapsed.
-function applyCollapsedState() {
+function applyCollapsedState(): void {
   if (!panel || !panel.isConnected) return;
   panel.classList.toggle(COLLAPSED_CLASS, panelCollapsed);
   if (collapseButton) {
@@ -158,7 +160,7 @@ function applyCollapsedState() {
   }
 }
 
-function onToggleCollapse() {
+function onToggleCollapse(): void {
   panelCollapsed = !panelCollapsed;
   applyCollapsedState();
 }
@@ -166,13 +168,14 @@ function onToggleCollapse() {
 // DOM-side candidates: rendered <img>/<source> nodes (currentSrc/src/data-*,
 // srcset) plus inline background-image URLs. Each candidate keeps its section
 // (main/detail/other) based on the container it lives in.
-function collectDomImageEntries(doc) {
-  const out = [];
+function collectDomImageEntries(doc: Document | null | undefined): GoodsEntry[] {
+  const out: GoodsEntry[] = [];
   if (!doc) return out;
-  const imageNodes = Array.from(doc.querySelectorAll('img,source'));
+  // img/source 共用一套鸭子式读取（currentSrc 仅 img 有，source 上为 undefined）。
+  const imageNodes = Array.from(doc.querySelectorAll('img,source')) as HTMLImageElement[];
   for (const node of imageNodes) {
     const section = classifyGoodsSection(node, doc);
-    const push = url => { if (url) out.push({ url, section }); };
+    const push = (url: string | null | undefined) => { if (url) out.push({ url, section }); };
 
     if (node.currentSrc) push(node.currentSrc);
     for (const attribute of ['src', 'data-src', 'data-original', 'data-lazy-src', 'data-actualsrc', 'data-originalsrc']) {
@@ -197,14 +200,14 @@ function collectDomImageEntries(doc) {
   return out;
 }
 
-function computeImages(doc, options) {
+function computeImages(doc: Document | null | undefined, options: { includeDecorations: boolean }): GoodsEntry[] {
   const dom = collectDomImageEntries(doc);
   const html = doc && doc.documentElement ? String(doc.documentElement.innerHTML || '') : '';
   const textUrls = extractUrlsFromText(html);
   return collectGoodsImageEntries(dom, textUrls, options);
 }
 
-function rescan(silent) {
+function rescan(silent: boolean): number {
   const doc = ROOT.document;
   if (!doc) return 0;
   currentImages = computeImages(doc, { includeDecorations });
@@ -219,7 +222,7 @@ function rescan(silent) {
 // contentE1.variants[0].value（规格名）与 headerV4.previewImage（该规格预览图）。
 // 页面自身带 x-s/x-t 签名，后台无法直接请求，所以在页面 main world 注入一个
 // 轻量钩子捕获该响应，再用 postMessage 回传给 isolated world 的 content script。
-function installSkuNetworkHook() {
+function installSkuNetworkHook(): void {
   const doc = ROOT.document;
   if (!doc || !doc.documentElement || doc.documentElement.hasAttribute(SKU_HOOK_ATTR)) return;
   const api = ROOT.chrome;
@@ -231,7 +234,7 @@ function installSkuNetworkHook() {
   });
 }
 
-function onSkuBody(body) {
+function onSkuBody(body: unknown): void {
   if (typeof body !== 'string' || !body) return;
   lastVariantBody = body; // 完整响应体：除预览图外还可能带各规格售价。
   if (!pendingSkuResolve) return;
@@ -240,13 +243,13 @@ function onSkuBody(body) {
   resolve(body);
 }
 
-function onSkuMessage(event) {
+function onSkuMessage(event: MessageEvent | null | undefined): void {
   const data = event && event.data;
   if (!data || data.__xhsEnhancedSku !== true || typeof data.body !== 'string') return;
   onSkuBody(data.body);
 }
 
-function waitForSkuData(timeoutMs) {
+function waitForSkuData(timeoutMs: number): Promise<string> {
   return new Promise(resolve => {
     const timer = ROOT.setTimeout(() => {
       if (pendingSkuResolve) {
@@ -261,7 +264,7 @@ function waitForSkuData(timeoutMs) {
   });
 }
 
-function parseSkuVariantResponse(body) {
+function parseSkuVariantResponse(body: unknown): GoodsEntry[] {
   let data;
   try { data = JSON.parse(String(body || '')); } catch (_) { return []; }
   const templates = data && data.data && data.data.template_data;
@@ -276,7 +279,7 @@ function parseSkuVariantResponse(body) {
   return dedupeSkuEntries(out);
 }
 
-function closeSkuPanel(doc) {
+function closeSkuPanel(doc: Document): void {
   try {
     const zoom = doc.querySelector('img[data-action="zoom"]');
     if (!zoom) return;
@@ -291,10 +294,10 @@ function closeSkuPanel(doc) {
   }
 }
 
-async function collectSkuVariants() {
+async function collectSkuVariants(): Promise<GoodsEntry[]> {
   const doc = ROOT.document;
   if (!doc) return [];
-  const anchor = doc.querySelector('p.selected-text');
+  const anchor = doc.querySelector('p.selected-text') as HTMLParagraphElement | null;
   if (!anchor || typeof anchor.click !== 'function') return []; // 无 SKU 选择器
   const selectedName = normalizeSpace(anchor.textContent || '').slice(0, 60);
   // 若规格面板已经打开，先关掉再重新点开，确保页面会发一个新的签名请求供钩子捕获。
@@ -326,12 +329,12 @@ const SKU_STATIC_LABELS = new Set([
   '7天无理由退货', '极速退款', '晚发必赔'
 ]);
 
-function skuPreviewSrc(doc) {
-  const img = doc.querySelector('img[data-action="zoom"]');
+function skuPreviewSrc(doc: Document): string {
+  const img = doc.querySelector('img[data-action="zoom"]') as HTMLImageElement | null;
   return img && img.src ? img.src : '';
 }
 
-function waitForSkuPreview(doc, prevSrc, timeoutMs) {
+function waitForSkuPreview(doc: Document, prevSrc: string, timeoutMs: number): Promise<string> {
   return new Promise(resolve => {
     const start = Date.now();
     const tick = () => {
@@ -344,8 +347,8 @@ function waitForSkuPreview(doc, prevSrc, timeoutMs) {
   });
 }
 
-async function collectSkuFromDom(doc, anchor, selectedName) {
-  const out = [];
+async function collectSkuFromDom(doc: Document, anchor: HTMLParagraphElement, selectedName: string): Promise<GoodsEntry[]> {
+  const out: GoodsEntry[] = [];
   let preview = skuPreviewSrc(doc);
   if (!preview) {
     try { anchor.click(); } catch (_) { /* ignore */ }
@@ -360,7 +363,7 @@ async function collectSkuFromDom(doc, anchor, selectedName) {
     root = root.parentElement;
   }
   if (!root || root === doc.body) return dedupeSkuEntries(out);
-  const chips = Array.from(root.querySelectorAll('*')).filter(el => {
+  const chips = Array.from(root.querySelectorAll<HTMLElement>('*')).filter(el => {
     if (el.children.length || el.closest('svg') || el.closest('button')) return false;
     const text = normalizeSpace(el.textContent || '');
     return text && text.length <= 40 && !/^[\d.]+$/.test(text) && !SKU_STATIC_LABELS.has(text);
@@ -388,10 +391,10 @@ async function collectSkuFromDom(doc, anchor, selectedName) {
 
 // 读取商品页规格面板里的全部规格维度（如 颜色分类 / 尺码(spv)）及各自的值，
 // 供千帆第二步补上除第一维（带规格图）之外的纯文字规格。
-function collectSpecGroups() {
+function collectSpecGroups(): Array<{ name: string; values: string[] }> {
   const doc = ROOT.document;
   if (!doc) return [];
-  const anchor = doc.querySelector('p.selected-text');
+  const anchor = doc.querySelector('p.selected-text') as HTMLParagraphElement | null;
   if (!anchor) return [];
   closeSkuPanel(doc);
   try { anchor.click(); } catch (_) { /* ignore */ }
@@ -425,10 +428,10 @@ function collectSpecGroups() {
   return groups;
 }
 
-function mapWithConcurrencyLocal(items, limit, worker) {
+function mapWithConcurrencyLocal<T, R>(items: T[], limit: unknown, worker: (item: T, index: number) => Promise<R> | R): Promise<Array<R | null>> {
   const list = Array.isArray(items) ? items : [];
   const lanes = [];
-  const results = new Array(list.length);
+  const results: (R | null)[] = new Array(list.length);
   let cursor = 0;
   const width = Math.max(1, Math.min(Number(limit) || 1, list.length || 1));
   for (let lane = 0; lane < width; lane += 1) {
@@ -447,11 +450,11 @@ function mapWithConcurrencyLocal(items, limit, worker) {
   return Promise.all(lanes).then(() => results);
 }
 
-function onDownload() {
+function onDownload(): void {
   if (inFlight) return;
   const doc = ROOT.document;
   const base = currentImages.length ? currentImages.slice() : computeImages(doc, { includeDecorations });
-  const finish = images => {
+  const finish = (images: GoodsEntry[]) => {
     if (!images.length) {
       setBusy(false);
       setStatus(COUNT_NONE + '，请先扫描');
@@ -473,7 +476,7 @@ function onDownload() {
   }).catch(() => finish(base));
 }
 
-function startPacking(images, doc) {
+function startPacking(images: GoodsEntry[], doc: Document): void {
   const goodsId = getGoodsIdFromHref(ROOT.location ? ROOT.location.pathname : '') || 'goods';
   const pageUrl = ROOT.location ? String(ROOT.location.href || '') : '';
   const title = getGoodsTitleFromDocument(doc);
@@ -484,7 +487,7 @@ function startPacking(images, doc) {
   setBusy(true);
   setStatus('正在下载 0/' + total + '…');
   mapWithConcurrencyLocal(images, 3, (item, index) => {
-    const url = item.url || item;
+    const url = (item.url || item) as string;
     const section = item.section || 'other';
     const skuName = item.skuName || '';
     const hd = toHDGoodsUrl(url, formatMode);
@@ -507,7 +510,7 @@ function startPacking(images, doc) {
       return packEntry(url, res, section, skuName);
     });
   }).then(async packed => {
-    const fetched = [];
+    const fetched: PackedGoodsEntry[] = [];
     for (const item of packed) {
       if (item && item.entry) fetched.push(item.entry);
       else failed += 1;
@@ -519,7 +522,7 @@ function startPacking(images, doc) {
     }
     // 详情图被切成 W×1500 + W×短图 两张时，先拼回整图再命名打包。
     let stitchedCount = 0;
-    const assembled = [];
+    const assembled: PackedGoodsEntry[] = [];
     for (const group of planDetailImageGroups(fetched)) {
       if (group.length === 1) {
         assembled.push(fetched[group[0]]);
@@ -536,7 +539,7 @@ function startPacking(images, doc) {
     const finalEntries = assembled;
     // Per-section numbering: 主图_01.., 详情图_01.., SKU_<规格名>_01.., 其它_01..
     const sectionSeq = { main: 0, detail: 0, sku: 0, other: 0 };
-    const skuManifest = [];
+    const skuManifest: Array<{ name: string; file: string }> = [];
     const entries = finalEntries.map(entry => {
       const section = entry.section === 'main' || entry.section === 'detail' || entry.section === 'sku'
         ? entry.section : 'other';
@@ -554,7 +557,7 @@ function startPacking(images, doc) {
       return { name: buildGoodsImageFileName(seq, entry.ext, section), bytes: entry.bytes };
     });
     const sectionCounts = countGoodsSections(finalEntries);
-    const compressStats = section => ({
+    const compressStats = (section: string) => ({
       enabled: compressMainEnabled,
       compressed: finalEntries.filter(entry => entry.section === section && entry.compressed).length,
       failed: finalEntries.filter(entry => entry.section === section && entry.compressFailed).length,
@@ -599,9 +602,31 @@ function startPacking(images, doc) {
   });
 }
 
+// 打包条目：packEntry 与 stitchDetailGroup 的产出，分区命名时按 section 归类。
+// section/bytes 一定存在；其余字段按写入路径可选。
+interface PackedGoodsEntry {
+  name?: string;
+  ext?: string;
+  section: GoodsSection;
+  skuName?: string;
+  bytes: Uint8Array;
+  width?: number;
+  height?: number;
+  compressed?: boolean;
+  oversize?: boolean;
+  compressFailed?: boolean;
+  stitched?: boolean;
+}
+// packEntry 只读取 fetchBytes 结果的 ok/bytes/contentType 三个字段（鸭子式）。
+interface FetchBytesLike {
+  ok?: unknown;
+  bytes?: Uint8Array | null | undefined;
+  contentType?: unknown;
+}
+
 // 把一组上下切片（W×1500 + W×<1500）还原成一张长图。
 // 与上架流程共用 src/lib/goods-image.js 的实现。
-async function stitchDetailGroup(entries) {
+async function stitchDetailGroup(entries: PackedGoodsEntry[]): Promise<PackedGoodsEntry | null> {
   const merged = await stitchDetailImages(entries, ROOT);
   if (!merged) return null;
   return {
@@ -613,11 +638,11 @@ async function stitchDetailGroup(entries) {
 // Pack one fetched image into a zip entry payload (name assigned later, per section).
 // Main images larger than 3MB are re-encoded (lower JPEG quality, then smaller
 // dimensions) when the panel's 主图压缩 switch is on.
-async function packEntry(url, res, section, skuName) {
+async function packEntry(url: string, res: FetchBytesLike | null, section: GoodsSection, skuName: string): Promise<{ entry: PackedGoodsEntry | null }> {
   const bytes = res && res.ok && res.bytes && res.bytes.length ? res.bytes : null;
   if (!bytes) return { entry: null };
-  const ext = extForImage(bytes, res.contentType, url, formatMode, ROOT);
-  const common = { name: '', ext, section, skuName: skuName || '' };
+  const ext = extForImage(bytes, res!.contentType, url, formatMode, ROOT);
+  const common: Omit<PackedGoodsEntry, 'bytes'> = { name: '', ext, section, skuName: skuName || '' };
   if (section === 'detail') {
     const size = await imageSize(bytes, ROOT);
     if (size.width && size.height) {
@@ -647,23 +672,23 @@ async function packEntry(url, res, section, skuName) {
   return { entry: { ...common, bytes } };
 }
 
-function onDecorationsToggle() {
+function onDecorationsToggle(): void {
   includeDecorations = Boolean(decorToggle && decorToggle.checked);
   rescan(true);
   setStatus(includeDecorations ? '已包含头像/表情等修饰图' : '已排除头像/表情等修饰图');
 }
 
-function onCompressToggle() {
+function onCompressToggle(): void {
   compressMainEnabled = Boolean(compressToggle && compressToggle.checked);
   setStatus(compressMainEnabled ? '主图将压缩到 3MB 以内' : '主图不压缩（保留原始字节）');
 }
 
-function onSkuToggle() {
+function onSkuToggle(): void {
   skuEnabled = Boolean(skuToggle && skuToggle.checked);
   setStatus(skuEnabled ? '将抓取 SKU 规格图（下载时展开规格面板）' : '不抓取 SKU 规格图');
 }
 
-function onFormatChange() {
+function onFormatChange(): void {
   formatMode = formatSelect ? formatSelect.value : 'png';
   if (formatMode !== 'png' && formatMode !== 'original' && formatMode !== 'jpeg') formatMode = 'png';
   setStatus('已切换格式：' + (formatSelect ? formatSelect.options[formatSelect.selectedIndex].textContent : formatMode));
@@ -671,7 +696,7 @@ function onFormatChange() {
 
 // 一键上架：把当前扫描结果 + SKU 规格图 + 售价打包成 payload 交给千帆自动化。
 // SKU 图不在常驻 DOM，需现场展开规格面板；拿不到时仍可用主图/详情图先走流程。
-async function onAutoList() {
+async function onAutoList(): Promise<void> {
   if (inFlight) return;
   if (!currentImages.length) rescan(true);
   const chromeApi = ROOT.chrome;
@@ -689,7 +714,7 @@ async function onAutoList() {
       .map(item => toListingImageUrl(item.url));
     const detailUrls = currentImages.filter(item => (item.section || 'other') === 'detail')
       .map(item => toListingImageUrl(item.url));
-    let skuEntries = [];
+    let skuEntries: GoodsEntry[] = [];
     if (skuEnabled) {
       try { skuEntries = await collectSkuVariants(); } catch (_) { skuEntries = []; }
     }
@@ -699,7 +724,7 @@ async function onAutoList() {
     if (!lastVariantBody && attrBody) lastVariantBody = attrBody;
     const variantPrices = extractSkuPrices(lastVariantBody);
     const fallbackPrice = extractDisplayedPrice(ROOT.document ? ROOT.document.body.innerText : '');
-    let specGroups = [];
+    let specGroups: Array<{ name: string; values: string[] }> = [];
     try { specGroups = collectSpecGroups(); } catch (_) { specGroups = []; }
     const skus = skuEntries.map((entry, index) => ({
       name: entry.skuName || '规格' + (index + 1),
@@ -723,14 +748,14 @@ async function onAutoList() {
       setStatus('未扫描到主图，无法上架');
       return;
     }
-    await new Promise(resolve => {
+    await new Promise<void>(resolve => {
       try { chromeApi.storage.local.set({ [LISTING_PAYLOAD_KEY]: payload }, resolve); }
       catch (_) { resolve(); }
     });
     setStatus('已采集 ' + payload.images.main.length + ' 主图 / ' + payload.images.detail.length
       + ' 详情图 / ' + payload.skus.length + ' SKU，正在跳转到千帆…');
     // 直接复用当前标签页跳到千帆，避免后台新开标签页带来的多标签状态竞争。
-    await new Promise(resolve => {
+    await new Promise<void>(resolve => {
       try {
         chromeApi.storage.local.set({
           [LISTING_STATE_KEY]: { step: 'folder', folderName: '', uploaded: {}, updatedAt: Date.now() },
@@ -747,12 +772,12 @@ async function onAutoList() {
   }
 }
 
-function onManualScan() {
+function onManualScan(): void {
   setStatus('正在扫描…');
   rescan(false);
 }
 
-function buildPanel() {
+function buildPanel(): HTMLDivElement {
   const doc = ROOT.document;
   const element = doc.createElement('div');
   element.id = PANEL_ID;
@@ -890,7 +915,7 @@ function buildPanel() {
   return element;
 }
 
-function scheduleRescan() {
+function scheduleRescan(): void {
   if (rescanTimer !== null) ROOT.clearTimeout(rescanTimer);
   rescanTimer = ROOT.setTimeout(() => {
     rescanTimer = null;
@@ -898,7 +923,7 @@ function scheduleRescan() {
   }, 1200);
 }
 
-function bindObserver() {
+function bindObserver(): void {
   if (!ROOT.document || typeof ROOT.MutationObserver !== 'function') return;
   const target = ROOT.document.documentElement;
   if (!target) return;
@@ -913,7 +938,7 @@ function bindObserver() {
   observer.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'srcset'] });
 }
 
-export function ensureGoodsPanel() {
+export function ensureGoodsPanel(): boolean {
   if (!ROOT.document || !ROOT.document.body) return false;
   if (panel && panel.isConnected) return true;
   removeGoodsPanel();
@@ -924,7 +949,7 @@ export function ensureGoodsPanel() {
   if (!skuMessageBound && typeof ROOT.addEventListener === 'function') {
     ROOT.addEventListener('message', onSkuMessage);
     // CustomEvent 走共享 DOM，保证跨 world 一定能收到响应体。
-    ROOT.document.addEventListener('xhs-enhanced-sku-body', event => onSkuBody(event && event.detail));
+    ROOT.document.addEventListener('xhs-enhanced-sku-body', event => onSkuBody(event && (event as CustomEvent).detail));
     skuMessageBound = true;
   }
   bindObserver();
@@ -937,7 +962,7 @@ export function ensureGoodsPanel() {
   return true;
 }
 
-export function removeGoodsPanel() {
+export function removeGoodsPanel(): void {
   if (observer) {
     try { observer.disconnect(); } catch (_) {}
     observer = null;
@@ -963,7 +988,7 @@ export function removeGoodsPanel() {
 
 // Called from the content script flush. Creates the panel on goods-detail
 // routes, removes it elsewhere (SPA navigation back to the feed).
-export function syncGoodsPanel(route) {
+export function syncGoodsPanel(route: unknown): boolean {
   const pathname = String(route || '');
   if (isGoodsDetailRoute(pathname)) return ensureGoodsPanel();
   removeGoodsPanel();
@@ -971,6 +996,6 @@ export function syncGoodsPanel(route) {
 }
 
 // Test seam: current computed image list.
-export function getGoodsImagesSnapshot() {
+export function getGoodsImagesSnapshot(): GoodsEntry[] {
   return currentImages.slice();
 }

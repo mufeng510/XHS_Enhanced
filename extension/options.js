@@ -1,5 +1,5 @@
 (() => {
-  // src/lib/env.js
+  // src/lib/env.ts
   function getChrome() {
     try {
       const candidate = globalThis.chrome;
@@ -16,12 +16,12 @@
     }
   }
 
-  // src/lib/text.js
+  // src/lib/text.ts
   function normalizeSpace(value) {
     return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
   }
 
-  // src/lib/pure.js
+  // src/lib/pure.ts
   var DEFAULT_THRESHOLD = 100;
   function parseThreshold(value) {
     const text = String(value == null ? "" : value);
@@ -40,7 +40,7 @@
     return text === "cover" || text === "inner" ? text : "all";
   }
 
-  // src/lib/settings.js
+  // src/lib/settings.ts
   var THRESHOLD_KEY = "xhs-enhanced:popular-threshold";
   var FOCUS_KEY = "xhs-enhanced:focus-popular";
   var BATCH_SCOPE_KEY = "xhs-enhanced:batch-scope";
@@ -241,7 +241,7 @@
     return { ok: true, value: batchLayoutCache, persisted: persist({ [BATCH_LAYOUT_KEY]: batchLayoutCache }) };
   }
 
-  // src/options/options.js
+  // src/options/options.ts
   var els = {
     threshold: document.getElementById("popular-threshold"),
     thresholdStatus: document.getElementById("threshold-status"),

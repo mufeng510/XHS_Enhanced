@@ -101,7 +101,7 @@ const srcFiles = [];
   for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
     const rel = dir + '/' + entry.name;
     if (entry.isDirectory()) walk(rel);
-    else if (/\.(js|cjs|html|css)$/.test(entry.name)) srcFiles.push(rel);
+    else if (/\.(js|cjs|mjs|ts|html|css)$/.test(entry.name)) srcFiles.push(rel);
   }
 })('src');
 for (const rel of srcFiles) {

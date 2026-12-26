@@ -1,5 +1,5 @@
 (() => {
-  // src/lib/env.js
+  // src/lib/env.ts
   function getChrome() {
     try {
       const candidate = globalThis.chrome;
@@ -9,7 +9,7 @@
     return null;
   }
 
-  // src/lib/remote.js
+  // src/lib/remote.ts
   var FETCH_MESSAGE = "xhs-enhanced:fetch";
   async function sendToBackground(request) {
     const chrome = getChrome();
@@ -55,12 +55,12 @@
     return { ok: true, status: Number(response.status) || 0, bytes, contentType: response.contentType || "" };
   }
 
-  // src/lib/text.js
+  // src/lib/text.ts
   function normalizeSpace(value) {
     return String(value == null ? "" : value).replace(/\s+/g, " ").trim();
   }
 
-  // src/lib/zip.js
+  // src/lib/zip.ts
   var MAX_ZIP_BYTES = 200 * 1024 * 1024;
   var CRC_TABLE = (() => {
     const table = new Uint32Array(256);
@@ -84,7 +84,7 @@
     return name || fallback;
   }
 
-  // src/lib/goods.js
+  // src/lib/goods.ts
   var GOODS_SECTIONS = Object.freeze(["main", "detail", "sku", "other"]);
   var GOODS_SECTION_LABELS = Object.freeze({ main: "主图", detail: "详情图", sku: "SKU 图", other: "其它" });
   var GOODS_COMPRESS_MAX_BYTES = 3 * 1024 * 1024;
@@ -150,7 +150,7 @@
     return safe || "png";
   }
 
-  // src/lib/pure.js
+  // src/lib/pure.ts
   var BATCH_LAYOUT_VALUES = Object.freeze(["notes", "flat"]);
   var BATCH_SCOPE_VALUES = Object.freeze(["cover", "inner", "all"]);
   function sniffImageMimeFromBytes(bytes) {
@@ -168,7 +168,7 @@
     return "";
   }
 
-  // src/lib/goods-image.js
+  // src/lib/goods-image.ts
   async function stitchDetailImages(entries, root = null) {
     const sources = [];
     try {
@@ -359,7 +359,7 @@
     return blob || bestBlob;
   }
 
-  // src/lib/listing.js
+  // src/lib/listing.ts
   var LISTING_PAYLOAD_KEY = "xhs-enhanced:listing-payload";
   var LISTING_STATE_KEY = "xhs-enhanced:listing-state";
   var LISTING_ABORT_KEY = "xhs-enhanced:listing-abort";
@@ -425,7 +425,7 @@
     return null;
   }
 
-  // src/content/listing.js
+  // src/content/listing.ts
   var ROOT = getRootSafe();
   var PANEL_ID = "xhs-enhanced-listing-progress";
   var ABORT_ID = "xhs-enhanced-listing-abort";

@@ -1,25 +1,5 @@
-// Shared environment accessors. Kept in one module so every other module reads
-// the globals the same way (the vm-based unit tests substitute these).
-export function getRoot() {
-  return globalThis;
-}
-
-export function isTestMode() {
-  return globalThis.__XHS_ENHANCED_TEST_MODE__ === true;
-}
-
-export function getChrome() {
-  try {
-    const candidate = globalThis.chrome;
-    if (candidate && typeof candidate === 'object') return candidate;
-  } catch (_) {}
-  return null;
-}
-
-export function getLocalStorage() {
-  try {
-    return globalThis.localStorage || null;
-  } catch (_) {
-    return null;
-  }
-}
+// 兼容 shim：remote.ts 保留 `from './env.js'` 后缀（Node 的 require(esm)
+// 链路——tests/unit/background.test.cjs → remote.js → remote.ts——需要
+// 显式 .js 扩展名才能解析到本文件），本文件 re-export env.ts 的真实导出。
+// esbuild 打包与 tsc 检查均直接解析到 env.ts，不经过本文件。
+export * from './env.ts';

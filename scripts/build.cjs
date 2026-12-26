@@ -28,10 +28,10 @@ const shared = {
 };
 
 const builds = [
-  { entryPoints: [path.join(root, 'src/content/index.js')], outfile: path.join(root, 'extension/content.js') },
-  { entryPoints: [path.join(root, 'src/content/listing.js')], outfile: path.join(root, 'extension/listing.js') },
-  { entryPoints: [path.join(root, 'src/options/options.js')], outfile: path.join(root, 'extension/options.js') },
-  { entryPoints: [path.join(root, 'src/background/index.js')], outfile: path.join(root, 'extension/background.js') }
+  { entryPoints: [path.join(root, 'src/content/index.ts')], outfile: path.join(root, 'extension/content.js') },
+  { entryPoints: [path.join(root, 'src/content/listing.ts')], outfile: path.join(root, 'extension/listing.js') },
+  { entryPoints: [path.join(root, 'src/options/options.ts')], outfile: path.join(root, 'extension/options.js') },
+  { entryPoints: [path.join(root, 'src/background/index.ts')], outfile: path.join(root, 'extension/background.js') }
 ];
 
 (async () => {

@@ -2,8 +2,8 @@
 // Highlights hot notes, adds jump/copy UI. Settings live on the extension
 // options page; everything privileged goes through the background service
 // worker. Mirrors the legacy userscript behaviour and test seams.
-import { getRoot, isTestMode } from '../lib/env.js';
-import { normalizeSpace } from '../lib/text.js';
+import { getRoot, isTestMode } from '../lib/env';
+import { normalizeSpace } from '../lib/text';
 import {
   parseLikeCount,
   parseThreshold,
@@ -34,7 +34,8 @@ import {
   extractNoteFromInitialStateHtml,
   slimNoteDetail,
   pickBestImageUrl
-} from '../lib/pure.js';
+} from '../lib/pure';
+import type { SlimNoteDetail } from '../lib/pure';
 import {
   ready,
   readStoredThreshold,
@@ -47,9 +48,9 @@ import {
   writeStoredBatchLayout,
   THRESHOLD_KEY,
   FOCUS_KEY
-} from '../lib/settings.js';
-import { hasPrivilegedChannel, fetchBytes, fetchText, COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } from '../lib/remote.js';
-import { createInitialStateResolver } from '../lib/initial-state.js';
+} from '../lib/settings';
+import { hasPrivilegedChannel, fetchBytes, fetchText, COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } from '../lib/remote';
+import { createInitialStateResolver } from '../lib/initial-state';
 import {
   dataUrlToBlob,
   loadCoverPngBlob,
@@ -58,8 +59,8 @@ import {
   copyImageBlob,
   copyText,
   triggerCoverDownload
-} from '../lib/cover.js';
-import { getChrome } from '../lib/env.js';
+} from '../lib/cover';
+import { getChrome } from '../lib/env';
 import {
   buildZip,
   splitZipEntries,
@@ -70,8 +71,8 @@ import {
   crc32,
   sanitizeFileName,
   MAX_ZIP_BYTES
-} from '../lib/zip.js';
-import { createSelectionStore, SELECTION_STORAGE_KEY } from '../lib/selection.js';
+} from '../lib/zip';
+import { createSelectionStore, SELECTION_STORAGE_KEY } from '../lib/selection';
 import {
   isGoodsDetailRoute,
   getGoodsIdFromHref,
@@ -106,7 +107,7 @@ import {
   buildGoodsSkuImageFileName,
   planDetailImageGroups,
   GOODS_DETAIL_SLICE_HEIGHT
-} from '../lib/goods.js';
+} from '../lib/goods';
 import {
   LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE, LISTING_INJECT_FILES_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
@@ -114,8 +115,8 @@ import {
   buildListingTitle, buildFolderName, buildMonthFolderName, listingStamp,
   extractSkuPrices, extractVariantPriceMap, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
   extractProductTitle, toListingImageUrl, resolveSkuColorName, uploadFileStatus
-} from '../lib/listing.js';
-import { syncGoodsPanel, removeGoodsPanel, getGoodsImagesSnapshot } from './goods.js';
+} from '../lib/listing';
+import { syncGoodsPanel, removeGoodsPanel, getGoodsImagesSnapshot } from './goods';
 
 const ROOT = getRoot();
 const TEST_MODE = isTestMode();
@@ -168,14 +169,14 @@ const BATCH_NO_COVER_TEXT = '没有可下载的封面';
 const BATCH_CONTINUOUS_ON_TEXT = '已开启连续勾选：滚动加载的新笔记会自动勾选';
 const BATCH_CONTINUOUS_OFF_TEXT = '已关闭连续勾选';
 const BATCH_CLEARED_TEXT = '已清空勾选';
-const BATCH_SELECT_ALL_ON_TEXT = count => '已勾选已加载的 ' + count + ' 篇笔记';
+const BATCH_SELECT_ALL_ON_TEXT = (count: number) => '已勾选已加载的 ' + count + ' 篇笔记';
 const BATCH_SELECT_ALL_OFF_TEXT = '已取消已加载笔记的勾选';
 const BATCH_NO_LOADED_TEXT = '本页没有可勾选的笔记';
-const BATCH_DOWNLOAD_START_TEXT = count => '正在准备 ' + count + ' 篇笔记…';
-const BATCH_DOWNLOAD_FETCHING_TEXT = (done, total) => '正在下载 ' + done + '/' + total + ' 篇…';
-const BATCH_DOWNLOAD_PACKING_TEXT = count => '正在打包 ' + count + ' 张图片…';
-const BATCH_DOWNLOAD_INNER_FAIL_TEXT = count => '内图获取失败 ' + count + ' 篇（仅保留封面）';
-const BATCH_DOWNLOAD_DONE_TEXT = summary => '已下载 ' + summary.saved + ' 张图片' + (summary.notes ? '（' + summary.notes + ' 篇）' : '') + (summary.innerFailedNotes ? '；内图获取失败 ' + summary.innerFailedNotes + ' 篇' : '') + (summary.failedImages ? '；' + summary.failedImages + ' 张下载失败' : '') + (summary.videoSkipped ? '；' + summary.videoSkipped + ' 篇视频无内图已跳过' : '');
+const BATCH_DOWNLOAD_START_TEXT = (count: number) => '正在准备 ' + count + ' 篇笔记…';
+const BATCH_DOWNLOAD_FETCHING_TEXT = (done: number, total: number) => '正在下载 ' + done + '/' + total + ' 篇…';
+const BATCH_DOWNLOAD_PACKING_TEXT = (count: number) => '正在打包 ' + count + ' 张图片…';
+const BATCH_DOWNLOAD_INNER_FAIL_TEXT = (count: number) => '内图获取失败 ' + count + ' 篇（仅保留封面）';
+const BATCH_DOWNLOAD_DONE_TEXT = (summary: { saved: number; notes: number; innerFailedNotes: number; failedImages: number; videoSkipped: number }) => '已下载 ' + summary.saved + ' 张图片' + (summary.notes ? '（' + summary.notes + ' 篇）' : '') + (summary.innerFailedNotes ? '；内图获取失败 ' + summary.innerFailedNotes + ' 篇' : '') + (summary.failedImages ? '；' + summary.failedImages + ' 张下载失败' : '') + (summary.videoSkipped ? '；' + summary.videoSkipped + ' 篇视频无内图已跳过' : '');
 const BATCH_DOWNLOAD_FAIL_TEXT = '全部图片下载失败';
 const BATCH_DOWNLOAD_NOTHING_TEXT = '没有可下载的图片';
 const BATCH_SCOPE_ID = 'xhs-enhanced-batch-scope';
@@ -193,38 +194,38 @@ const READ_ATTRIBUTES = Object.freeze([
   'aria-label', 'title', 'data-like-count', 'data-xhs-like-count'
 ]);
 
-let routeProvider = null;
-let observer = null;
-let structureObserver = null;
-let observerRoot = null;
+let routeProvider: (() => string) | null = null;
+let observer: MutationObserver | null = null;
+let structureObserver: MutationObserver | null = null;
+let observerRoot: Element | null = null;
 let scheduled = false;
 let destroyed = true;
 let initialized = false;
-let lifecycleToken = null;
+let lifecycleToken: { active: boolean } | null = null;
 let lastUrl = '';
-let jumpNav = null;
-let jumpButton = null;
-let jumpPrevButton = null;
-let jumpStatus = null;
-let jumpStatusTimer = null;
-let focusToggle = null;
-let copyStatus = null;
-let copyStatusTimer = null;
+let jumpNav: HTMLElement | null = null;
+let jumpButton: HTMLButtonElement | null = null;
+let jumpPrevButton: HTMLButtonElement | null = null;
+let jumpStatus: HTMLElement | null = null;
+let jumpStatusTimer: number | null = null;
+let focusToggle: HTMLButtonElement | null = null;
+let copyStatus: HTMLElement | null = null;
+let copyStatusTimer: number | null = null;
 let copyCoverInFlight = false;
 let downloadCoverInFlight = false;
-let batchBar = null;
-let batchDownloadButton = null;
-let batchSelectLoadedButton = null;
-let batchContinuousButton = null;
+let batchBar: HTMLElement | null = null;
+let batchDownloadButton: HTMLButtonElement | null = null;
+let batchSelectLoadedButton: HTMLButtonElement | null = null;
+let batchContinuousButton: HTMLButtonElement | null = null;
 let continuousSelect = false;
 let batchDownloadInFlight = false;
 let batchScopeCache = 'all';
-let batchProgress = null;
+let batchProgress: HTMLElement | null = null;
 const selection = createSelectionStore(getSessionStorageSafe());
-let fallbackTokenResolver = null;
-const pending = new Set();
+let fallbackTokenResolver: ReturnType<typeof createInitialStateResolver> | null = null;
+const pending = new Set<Element>();
 const counters = { batches: 0, processed: 0, fullScans: 0, routeSignals: 0 };
-const eventBindings = [];
+const eventBindings: Array<[EventTarget, string, EventListener]> = [];
 
 function getResolver() {
   if (!fallbackTokenResolver) {
@@ -237,7 +238,7 @@ function getStateObject() {
   return getResolver().getStateObject();
 }
 
-function getFallbackTokenForNoteId(noteId) {
+function getFallbackTokenForNoteId(noteId: string) {
   return getResolver().getFallbackTokenForNoteId(noteId);
 }
 
@@ -253,7 +254,7 @@ function onFocusToggleClick() {
   scan(ROOT.document);
 }
 
-  function resolveCardNoteLink(card) {
+  function resolveCardNoteLink(card: Element | null | undefined): string {
     if (!card || !card.querySelectorAll) return '';
     let tokenHref = '';
     let fallbackHref = '';
@@ -272,20 +273,20 @@ function onFocusToggleClick() {
     return buildShareLink(id, token);
   }
 
-  function extractNoteLink(card) {
+  function extractNoteLink(card: Element | null | undefined): string {
     return resolveCardNoteLink(card);
   }
 
-  function extractCoverUrl(card) {
+  function extractCoverUrl(card: Element | null | undefined): string {
     if (!card || !card.querySelector) return '';
-    const images = card.querySelectorAll(COVER_IMAGE_SELECTORS);
+    const images = card.querySelectorAll<HTMLImageElement>(COVER_IMAGE_SELECTORS);
     for (const img of images) {
       const raw = pickCoverUrlFromImage(img);
       if (!raw) continue;
       if (/avatar|icon|emoji|logo/i.test(raw) && images.length > 1) continue;
       return raw;
     }
-    const mediaNodes = card.querySelectorAll('[style*="background"],.cover,.cover-container,.photo,.img,a');
+    const mediaNodes = card.querySelectorAll<HTMLElement>('[style*="background"],.cover,.cover-container,.photo,.img,a');
     for (const node of mediaNodes) {
       const bg = readBackgroundImageUrl(node);
       if (bg && !/avatar|icon|emoji|logo/i.test(bg)) return bg;
@@ -293,7 +294,7 @@ function onFocusToggleClick() {
     return '';
   }
 
-  function pickCoverUrlFromImage(img) {
+  function pickCoverUrlFromImage(img: HTMLImageElement | null): string {
     if (!img) return '';
     const candidates = [
       img.currentSrc,
@@ -309,7 +310,7 @@ function onFocusToggleClick() {
     return '';
   }
 
-  function readBackgroundImageUrl(node) {
+  function readBackgroundImageUrl(node: HTMLElement | null): string {
     if (!node) return '';
     try {
       const inline = node.style && node.style.backgroundImage ? node.style.backgroundImage : '';
@@ -330,7 +331,7 @@ function onFocusToggleClick() {
     copyStatus = null;
   }
 
-  function showCopyStatus(message) {
+  function showCopyStatus(message: string) {
     if (!ROOT.document || !ROOT.document.body) return;
     let node = copyStatus && copyStatus.isConnected ? copyStatus : ROOT.document.getElementById(COPY_STATUS_ID);
     if (!node) {
@@ -346,13 +347,13 @@ function onFocusToggleClick() {
     copyStatusTimer = ROOT.setTimeout(() => { copyStatusTimer = null; clearCopyStatus(); }, 2200);
   }
 
-  function onCopyLink(card) {
+  function onCopyLink(card: Element | null | undefined) {
     const link = extractNoteLink(card);
     if (!link) { showCopyStatus(COPY_LINK_FAIL); return; }
     copyText(link).then(ok => showCopyStatus(ok ? COPY_LINK_OK : COPY_LINK_FAIL));
   }
 
-  function onCopyCover(card) {
+  function onCopyCover(card: Element | null | undefined) {
     if (copyCoverInFlight) return;
     const src = extractCoverUrl(card);
     if (!src) { showCopyStatus(COPY_COVER_FAIL); return; }
@@ -371,7 +372,7 @@ function onFocusToggleClick() {
     });
   }
 
-  function onDownloadCover(card) {
+  function onDownloadCover(card: Element | null | undefined) {
     if (downloadCoverInFlight) return;
     const src = extractCoverUrl(card);
     if (!src) { showCopyStatus(DOWNLOAD_COVER_MISSING); return; }
@@ -421,7 +422,7 @@ function onFocusToggleClick() {
     preferenceChangeHandler = null;
   }
 
-  function ensureCardActions(card) {
+  function ensureCardActions(card: Element | null | undefined) {
     if (!card || !card.querySelector || !card.isConnected) return;
     if (!isTargetRoute(getCurrentRoute())) {
       removeCardActions(card);
@@ -429,9 +430,9 @@ function onFocusToggleClick() {
     }
     let container = card.querySelector('.' + CARD_ACTIONS_CLASS);
     if (!container) {
-      container = ROOT.document.createElement('div');
+      container = ROOT.document!.createElement('div');
       container.className = CARD_ACTIONS_CLASS;
-      const linkButton = ROOT.document.createElement('button');
+      const linkButton = ROOT.document!.createElement('button');
       linkButton.type = 'button';
       linkButton.className = COPY_LINK_CLASS;
       linkButton.textContent = COPY_LINK_TEXT;
@@ -443,7 +444,7 @@ function onFocusToggleClick() {
       coverButton.textContent = COPY_COVER_TEXT;
       coverButton.setAttribute('aria-label', COPY_COVER_TEXT);
       coverButton.addEventListener('click', () => onCopyCover(card));
-      const downloadButton = ROOT.document.createElement('button');
+      const downloadButton = ROOT.document!.createElement('button');
       downloadButton.type = 'button';
       downloadButton.className = DOWNLOAD_COVER_CLASS;
       downloadButton.textContent = DOWNLOAD_COVER_TEXT;
@@ -454,30 +455,30 @@ function onFocusToggleClick() {
     }
   }
 
-  function removeCardActions(card) {
+  function removeCardActions(card: Element | null | undefined) {
     if (!card || !card.querySelectorAll) return;
     const container = card.querySelector('.' + CARD_ACTIONS_CLASS);
     if (container) container.remove();
   }
 
-  function removeCardCheckbox(card) {
+  function removeCardCheckbox(card: Element | null | undefined) {
     if (!card || !card.querySelector) return;
     const box = card.querySelector('.' + CHECKBOX_CLASS);
     if (box) box.remove();
   }
 
-  function ensureCardCheckbox(card) {
+  function ensureCardCheckbox(card: Element | null | undefined) {
     if (!card || !card.querySelector || !card.isConnected) return null;
     if (!isTargetRoute(getCurrentRoute())) { removeCardCheckbox(card); return null; }
     // The feed waterfall recycles bare divs as card hosts; make sure the
     // overlay anchor has an offset context without touching Vue's layout.
     try {
       const position = ROOT.getComputedStyle ? ROOT.getComputedStyle(card).position : '';
-      if (position === 'static' || !position) card.style.position = 'relative';
+      if (position === 'static' || !position) (card as HTMLElement).style.position = 'relative';
     } catch (_) {}
-    let box = card.querySelector('.' + CHECKBOX_CLASS);
+    let box = card.querySelector<HTMLButtonElement>('.' + CHECKBOX_CLASS);
     if (!box) {
-      box = ROOT.document.createElement('button');
+      box = ROOT.document!.createElement('button');
       box.type = 'button';
       box.className = CHECKBOX_CLASS;
       box.textContent = CHECKBOX_CHECKED_TEXT;
@@ -494,7 +495,7 @@ function onFocusToggleClick() {
     return box;
   }
 
-  function syncCardCheckbox(card) {
+  function syncCardCheckbox(card: Element | null | undefined) {
     if (!card || !card.querySelector) return;
     const box = card.querySelector('.' + CHECKBOX_CLASS);
     if (!box) return;
@@ -504,13 +505,13 @@ function onFocusToggleClick() {
     box.classList.toggle('xhs-enhanced-checkbox--checked', checked);
   }
 
-  function syncAllCheckboxes(root) {
+  function syncAllCheckboxes(root: Element | Document | null | undefined) {
     const scope = root || ROOT.document;
     if (!scope || !scope.querySelectorAll) return;
     for (const card of discoverCards(scope)) syncCardCheckbox(card);
   }
 
-  function renderCardChrome(card) {
+  function renderCardChrome(card: Element | null | undefined) {
     if (!card) return;
     ensureCardCheckbox(card);
     if (continuousSelect) {
@@ -524,8 +525,8 @@ function onFocusToggleClick() {
   }
 
   let batchCountCache = '';
-  let selectLoadedCache = null;
-  let batchDownloadCache = null;
+  let selectLoadedCache: boolean | null = null;
+  let batchDownloadCache: string | null = null;
 
   function updateBatchBarCount() {
     if (!batchBar || !batchBar.isConnected) return;
@@ -562,7 +563,7 @@ function onFocusToggleClick() {
     batchDownloadButton.textContent = text;
   }
 
-  function toggleCardSelection(card) {
+  function toggleCardSelection(card: Element | null | undefined) {
     const snapshot = snapshotFromCard(card);
     if (!snapshot) { showCopyStatus('未找到笔记 ID，无法勾选'); return; }
     selection.toggle(snapshot);
@@ -572,7 +573,7 @@ function onFocusToggleClick() {
 
   function onSelectLoadedClick() {
     const cards = discoverCards(ROOT.document);
-    const loaded = [];
+    const loaded: Array<{ card: Element; id: string }> = [];
     for (const card of cards) {
       const id = cardNoteTargetId(card);
       if (id) loaded.push({ card, id });
@@ -606,7 +607,7 @@ function onFocusToggleClick() {
     showCopyStatus(BATCH_CLEARED_TEXT);
   }
 
-  const SCOPE_LABELS = { cover: '只封面', inner: '只内图', all: '全部图片' };
+  const SCOPE_LABELS: Record<string, string> = { cover: '只封面', inner: '只内图', all: '全部图片' };
 
   function updateBatchScopeButtons() {
     if (!batchBar) return;
@@ -620,15 +621,15 @@ function onFocusToggleClick() {
     }
   }
 
-  function onBatchScopeClick(scope) {
+  function onBatchScopeClick(scope: string) {
     const result = writeStoredBatchScope(scope);
     batchScopeCache = result.value;
     updateBatchScopeButtons();
     showCopyStatus('下载范围：' + (SCOPE_LABELS[batchScopeCache] || batchScopeCache));
   }
 
-  let batchProgressNode = null;
-  function showBatchProgress(message) {
+  let batchProgressNode: HTMLElement | null = null;
+  function showBatchProgress(message: string) {
     if (!ROOT.document || !ROOT.document.body) return;
     let node = batchProgressNode && batchProgressNode.isConnected
       ? batchProgressNode
@@ -832,15 +833,15 @@ function onFocusToggleClick() {
     return ROOT.location ? ROOT.location.pathname : '';
   }
 
-  function getAttributeSource(node, names) {
+  function getAttributeSource(node: Element, names: string[]): string {
     for (const name of names) {
       const value = node.getAttribute(name);
-      if (normalizeSpace(value)) return value;
+      if (normalizeSpace(value)) return value as string;
     }
     return '';
   }
 
-  function extractLike(card) {
+  function extractLike(card: Element) {
     const nodes = Array.from(card.querySelectorAll(SELECTORS.likeNodes));
     for (const node of nodes) {
       const explicit = getAttributeSource(node, ['data-like-count', 'data-xhs-like-count']);
@@ -854,7 +855,7 @@ function onFocusToggleClick() {
     return null;
   }
 
-  function cardNoteTargetId(card) {
+  function cardNoteTargetId(card: Element | null | undefined) {
     if (!card || !card.querySelectorAll) return '';
     let targetId = '';
     for (const link of Array.from(card.querySelectorAll(SELECTORS.noteLinks))) {
@@ -875,14 +876,14 @@ function onFocusToggleClick() {
     return null;
   }
 
-  function extractCardTitle(card) {
+  function extractCardTitle(card: Element | null | undefined) {
     if (!card || !card.querySelector) return '';
     const node = card.querySelector('.title span, .title, [class*="title"]');
     const text = node ? normalizeSpace(node.textContent || '') : '';
     return text.slice(0, 60);
   }
 
-  function snapshotFromCard(card) {
+  function snapshotFromCard(card: Element | null | undefined) {
     const id = cardNoteTargetId(card);
     if (!id) return null;
     return {
@@ -894,9 +895,16 @@ function onFocusToggleClick() {
     };
   }
 
-  function mapWithConcurrency(items, limit, worker) {
+  // 批量下载用的笔记快照（结构同 lib/selection 的 ValidatedSnapshot，此处按需内联声明）。
+  type BatchSnapshot = { id: string; link: string; coverUrl: string; title: string; ts: number };
+  // 笔记详情两种结局：成功（含瘦身后的 note）或失败（含原因）。
+  type NoteDetailOutcome =
+    | { ok: true; note: SlimNoteDetail; source: string }
+    | { ok: false; reason: string };
+
+  function mapWithConcurrency<T, R>(items: T[], limit: number, worker: (item: T, index: number) => Promise<R>): Promise<R[]> {
     const list = Array.isArray(items) ? items : [];
-    const results = new Array(list.length);
+    const results = new Array<R>(list.length);
     let cursor = 0;
     const lanes = [];
     for (let lane = 0; lane < Math.max(1, Math.min(limit, list.length)); lane += 1) {
@@ -907,7 +915,7 @@ function onFocusToggleClick() {
           try {
             results[index] = await worker(list[index], index);
           } catch (_) {
-            results[index] = { ok: false, reason: 'error', item: list[index] };
+            results[index] = { ok: false, reason: 'error', item: list[index] } as unknown as R;
           }
         }
       })());
@@ -955,18 +963,18 @@ function onFocusToggleClick() {
 
   // Direct SW fetch of the note page (带 cookie). Returns a slim note or
   // { ok:false, reason } for the hidden-tab fallback to kick in.
-  async function fetchNoteDetailFromPage(link) {
+  async function fetchNoteDetailFromPage(link: string): Promise<NoteDetailOutcome> {
     const res = await fetchText(link, { timeout: 30000 });
     if (res && res.ok && typeof res.text === 'string' && res.text) {
       const note = extractNoteFromInitialStateHtml(res.text);
       if (note) return { ok: true, note, source: 'fetch' };
       return { ok: false, reason: 'parse' };
     }
-    return { ok: false, reason: res && res.status ? 'http-' + res.status : ((res && res.error) || 'network') };
+    return { ok: false, reason: res && res.status ? 'http-' + res.status : ((res && (res as { error?: string }).error) || 'network') };
   }
 
   // 全链路：先 SW 直拉（快、轻），失败再隐藏标签页复核。
-  async function collectNoteDetail(link) {
+  async function collectNoteDetail(link: string): Promise<NoteDetailOutcome> {
     if (!link) return { ok: false, reason: 'no-link' };
     const direct = await fetchNoteDetailFromPage(link);
     if (direct.ok) return direct;
@@ -985,21 +993,30 @@ function onFocusToggleClick() {
     }
   }
 
-  function loadImageEntry(url) {
+  function loadImageEntry(url: string) {
     if (!url) return Promise.resolve(null);
     return loadCoverPngBlob(url).then(result => {
       const blob = result && result.ok ? result.blob : null;
       if (!blob) return null;
       return ensureJpegCoverBlob(blob).then(finalBlob => {
-        const ext = resolveCoverExtFromMime(finalBlob.type) || resolveCoverExtFromUrl(url) || 'jpg';
-        return finalBlob.arrayBuffer().then(buffer => ({ bytes: new Uint8Array(buffer), ext }), () => null);
+        const ext = resolveCoverExtFromMime(finalBlob!.type) || resolveCoverExtFromUrl(url) || 'jpg';
+        return finalBlob!.arrayBuffer().then(buffer => ({ bytes: new Uint8Array(buffer), ext }), () => null);
       }, () => null);
     }, () => null);
   }
 
   // One note -> zip entries (not yet folder-prefixed or sequenced).
-  async function downloadNoteImages(scope, item) {
-    const result = {
+  async function downloadNoteImages(scope: string, item: BatchSnapshot) {
+    const result: {
+      item: BatchSnapshot;
+      ok: boolean;
+      failedImages: number;
+      skippedVideo: boolean;
+      innerFailed: boolean;
+      detailSource: string;
+      entries: Array<{ name: string; bytes: Uint8Array }>;
+      error?: string;
+    } = {
       item,
       ok: true,
       failedImages: 0,
@@ -1008,7 +1025,7 @@ function onFocusToggleClick() {
       detailSource: '',
       entries: []
     };
-    let note = null;
+    let note: SlimNoteDetail | null = null;
     if (scope !== 'cover') {
       const detail = await collectNoteDetail(item.link);
       if (detail.ok) {
@@ -1045,23 +1062,23 @@ function onFocusToggleClick() {
     return result;
   }
 
-  function isReliableCard(card) {
+  function isReliableCard(card: Element | null | undefined) {
     if (!card || !card.querySelector) return false;
     return Boolean(cardNoteTargetId(card)) && Boolean(card.querySelector(SELECTORS.likeNodes));
   }
 
-  function findCard(node) {
+  function findCard(node: Node | null) {
     if (!node) return null;
-    const element = node.nodeType === 1 ? node : node.parentElement;
+    const element = node.nodeType === 1 ? node as Element : node.parentElement;
     if (!element) return null;
     const card = element.closest(SELECTORS.cardContainers);
     return isReliableCard(card) ? card : null;
   }
 
-  function discoverCards(root) {
+  function discoverCards(root: Element | Document | null | undefined) {
     if (!root || !root.querySelectorAll) return [];
-    const cards = new Set();
-    if (root.matches && root.matches(SELECTORS.cardContainers) && isReliableCard(root)) cards.add(root);
+    const cards = new Set<Element>();
+    if ((root as Element).matches && (root as Element).matches(SELECTORS.cardContainers) && isReliableCard(root as Element)) cards.add(root as Element);
     for (const link of root.querySelectorAll(SELECTORS.noteLinks)) {
       const card = findCard(link);
       if (card) cards.add(card);
@@ -1069,9 +1086,9 @@ function onFocusToggleClick() {
     return Array.from(cards);
   }
 
-  function discoverLinkCards(root) {
+  function discoverLinkCards(root: Element | Document | null | undefined) {
     if (!root || !root.querySelectorAll) return [];
-    const cards = new Set();
+    const cards = new Set<Element>();
     for (const link of root.querySelectorAll(SELECTORS.noteLinks)) {
       const element = link.nodeType === 1 ? link : link.parentElement;
       if (!element) continue;
@@ -1162,7 +1179,7 @@ function onFocusToggleClick() {
     (ROOT.document.head || ROOT.document.documentElement).appendChild(style);
   }
 
-  function renderCard(card) {
+  function renderCard(card: Element | null | undefined) {
     if (!card || !card.isConnected) return;
     const like = extractLike(card);
     const route = getCurrentRoute();
@@ -1180,7 +1197,7 @@ function onFocusToggleClick() {
     counters.processed += 1;
   }
 
-  function cleanupCard(card) {
+  function cleanupCard(card: Element | null | undefined) {
     if (!card || !card.querySelectorAll) return;
     card.classList.remove(CARD_CLASS);
     card.classList.remove(DIMMED_CLASS);
@@ -1197,8 +1214,8 @@ function onFocusToggleClick() {
     for (const checkbox of ROOT.document.querySelectorAll('.' + CHECKBOX_CLASS)) checkbox.remove();
   }
 
-  function selectNextPopularCard(cards, viewportHeight) {
-    let selected = null;
+  function selectNextPopularCard(cards: NodeListOf<Element> | Element[] | null | undefined, viewportHeight: number) {
+    let selected: Element | null = null;
     let selectedTop = Infinity;
     for (const card of cards || []) {
       if (!card || !card.isConnected || !card.classList || !card.classList.contains(CARD_CLASS) || typeof card.getBoundingClientRect !== 'function') continue;
@@ -1213,8 +1230,8 @@ function onFocusToggleClick() {
 
   // Mirror of selectNextPopularCard: the nearest popular card fully above the
   // viewport (largest bottom that is still <= 0).
-  function selectPreviousPopularCard(cards) {
-    let selected = null;
+  function selectPreviousPopularCard(cards: NodeListOf<Element> | Element[] | null | undefined) {
+    let selected: Element | null = null;
     let selectedBottom = -Infinity;
     for (const card of cards || []) {
       if (!card || !card.isConnected || !card.classList || !card.classList.contains(CARD_CLASS) || typeof card.getBoundingClientRect !== 'function') continue;
@@ -1235,7 +1252,7 @@ function onFocusToggleClick() {
     jumpStatus = null;
   }
 
-  function showJumpStatus(message = LAST_NOTE_TEXT) {
+  function showJumpStatus(message: string = LAST_NOTE_TEXT) {
     if (!ROOT.document || !ROOT.document.body) return;
     let node = jumpStatus && jumpStatus.isConnected ? jumpStatus : ROOT.document.getElementById(JUMP_STATUS_ID);
     if (!node) {
@@ -1289,7 +1306,7 @@ function onFocusToggleClick() {
       ROOT.document.body.appendChild(nav);
     }
     jumpNav = nav;
-    let prev = jumpPrevButton && jumpPrevButton.isConnected ? jumpPrevButton : ROOT.document.getElementById(JUMP_PREV_BUTTON_ID);
+    let prev = jumpPrevButton && jumpPrevButton.isConnected ? jumpPrevButton : ROOT.document.getElementById(JUMP_PREV_BUTTON_ID) as HTMLButtonElement | null;
     if (!prev) {
       prev = ROOT.document.createElement('button');
       prev.id = JUMP_PREV_BUTTON_ID;
@@ -1299,7 +1316,7 @@ function onFocusToggleClick() {
       prev.addEventListener('click', jumpToPreviousPopularCard);
     }
     jumpPrevButton = prev;
-    let button = jumpButton && jumpButton.isConnected ? jumpButton : ROOT.document.getElementById(JUMP_BUTTON_ID);
+    let button = jumpButton && jumpButton.isConnected ? jumpButton : ROOT.document.getElementById(JUMP_BUTTON_ID) as HTMLButtonElement | null;
     if (!button) {
       button = ROOT.document.createElement('button');
       button.id = JUMP_BUTTON_ID;
@@ -1309,7 +1326,7 @@ function onFocusToggleClick() {
       button.addEventListener('click', jumpToNextPopularCard);
     }
     jumpButton = button;
-    let toggle = focusToggle && focusToggle.isConnected ? focusToggle : ROOT.document.getElementById(FOCUS_TOGGLE_ID);
+    let toggle = focusToggle && focusToggle.isConnected ? focusToggle : ROOT.document.getElementById(FOCUS_TOGGLE_ID) as HTMLButtonElement | null;
     if (!toggle) {
       toggle = ROOT.document.createElement('button');
       toggle.id = FOCUS_TOGGLE_ID;
@@ -1342,7 +1359,8 @@ function onFocusToggleClick() {
     focusToggle = null;
   }
 
-  let preferenceChangeHandler = null;
+  // chrome.storage.onChanged 监听器（阈值/只看热门变化时重扫页面）。
+  let preferenceChangeHandler: ((changes: Record<string, unknown>, areaName: string) => void) | null = null;
 
   // Settings moved to the extension toolbar/options page; remove any injected
   // legacy "⚙ 设置" button left over from older versions.
@@ -1391,12 +1409,12 @@ function onFocusToggleClick() {
     updateBatchBarCount();
   }
 
-  function schedule(root) {
+  function schedule(root?: Node | null) {
     if (destroyed) return;
     if (root) {
       const card = findCard(root);
       if (card) pending.add(card);
-      else for (const found of discoverCards(root)) pending.add(found);
+      else for (const found of discoverCards(root as Element)) pending.add(found);
     }
     if (scheduled) return;
     scheduled = true;
@@ -1418,14 +1436,14 @@ function onFocusToggleClick() {
     }
   }
 
-  function scan(root) {
+  function scan(root?: Element | Document | null) {
     if (!ROOT.document || !isTargetRoute(getCurrentRoute())) return;
     counters.fullScans += 1;
     for (const card of discoverCards(root || ROOT.document)) pending.add(card);
     schedule();
   }
 
-  function mutationCallback(mutations) {
+  function mutationCallback(mutations: MutationRecord[]) {
     for (const mutation of mutations) {
       if (mutation.type === 'attributes' || mutation.type === 'characterData') schedule(mutation.target);
       else {
@@ -1433,15 +1451,15 @@ function onFocusToggleClick() {
         for (const node of mutation.addedNodes) schedule(node);
         for (const node of mutation.removedNodes) {
           if (node.nodeType !== 1) continue;
-          node.classList.remove(LIKE_CLASS, CARD_CLASS, DIMMED_CLASS);
-          node.removeAttribute(SIGNATURE_ATTRIBUTE);
-          for (const stale of node.querySelectorAll(`.${LIKE_CLASS}`)) stale.classList.remove(LIKE_CLASS);
+          (node as Element).classList.remove(LIKE_CLASS, CARD_CLASS, DIMMED_CLASS);
+          (node as Element).removeAttribute(SIGNATURE_ATTRIBUTE);
+          for (const stale of (node as Element).querySelectorAll(`.${LIKE_CLASS}`)) stale.classList.remove(LIKE_CLASS);
         }
       }
     }
   }
 
-  function bind(target, type, handler) {
+  function bind(target: EventTarget, type: string, handler: EventListener) {
     target.addEventListener(type, handler);
     eventBindings.push([target, type, handler]);
   }
@@ -1450,7 +1468,7 @@ function onFocusToggleClick() {
     return ROOT.document.querySelector(SELECTORS.contentRoots) || ROOT.document.body;
   }
 
-  function bindObserverRoot(nextRoot) {
+  function bindObserverRoot(nextRoot: Element | null) {
     if (nextRoot === observerRoot && observer) return false;
     if (observer) observer.disconnect();
     observer = null;
@@ -1595,13 +1613,13 @@ function onFocusToggleClick() {
 
   if (TEST_MODE) {
     const testApi = Object.assign({}, pureApi, {
-      setTestRoute(pathname, scheduleChange = true) {
+      setTestRoute(pathname: string, scheduleChange: boolean = true) {
         routeProvider = () => String(pathname || '');
         lastUrl = '';
         if (scheduleChange) schedule(ROOT.document);
       },
       clearTestRoute() { routeProvider = null; lastUrl = ''; schedule(ROOT.document); },
-      setTestInitialState(value) { getResolver().setTestInitialState(value); },
+      setTestInitialState(value: unknown) { getResolver().setTestInitialState(value); },
       scan: () => scan(ROOT.document),
       flush, init, destroy,
       clearTestSelection() {
@@ -1615,14 +1633,14 @@ function onFocusToggleClick() {
       },
       getBatchSelectionSnapshot: () => selection.values(),
       getBatchScopeSnapshot: () => batchScopeCache,
-      setBatchScope: scope => { batchScopeCache = writeStoredBatchScope(scope).value; updateBatchScopeButtons(); return batchScopeCache; },
-      setBatchLayout: layout => writeStoredBatchLayout(layout).value,
+      setBatchScope: (scope: unknown) => { batchScopeCache = writeStoredBatchScope(scope).value; updateBatchScopeButtons(); return batchScopeCache; },
+      setBatchLayout: (layout: unknown) => writeStoredBatchLayout(layout).value,
       getBatchLayoutSnapshot: () => readStoredBatchLayout(),
       syncGoodsPanel,
       getGoodsImagesSnapshot,
-      setThreshold: value => writeStoredThreshold(value),
+      setThreshold: (value: unknown) => writeStoredThreshold(value),
       getThreshold: () => readStoredThreshold(),
-      setFocusPopular: (value, _storage) => writeStoredFocusPopular(value).persisted,
+      setFocusPopular: (value: unknown, _storage?: unknown) => writeStoredFocusPopular(value).persisted,
       getFocusPopular: () => readStoredFocusPopular(),
       getCounters: () => Object.assign({}, counters, {
         bindings: eventBindings.length,

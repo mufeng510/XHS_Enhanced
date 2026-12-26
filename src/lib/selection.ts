@@ -5,7 +5,33 @@
 // is deliberate: selections are per browsing session, never synced.
 export const SELECTION_STORAGE_KEY = 'xhs-enhanced:batch-selected';
 
-function validateSnapshot(entry) {
+// 已验证的选择快照（存进 Map 的形态）。
+interface ValidatedSnapshot {
+  id: string;
+  link: string;
+  coverUrl: string;
+  title: string;
+  ts: number;
+}
+
+// 未验证的快照条目（storage 里读出来的 JSON / 调用方传入的卡片对象）。
+// 字段全部可选且为 unknown：validateSnapshot 逐字段做运行时探测。
+interface RawSnapshotEntry {
+  id?: unknown;
+  link?: unknown;
+  coverUrl?: unknown;
+  title?: unknown;
+  ts?: unknown;
+}
+
+// chrome.storage.session 形状的最小子集。get/set 声明为可选：单测传部分
+// mock 或 null，代码里本就逐方法做 typeof 探测。
+interface SessionStorageLike {
+  get?(keys: string | string[] | null): Promise<Record<string, unknown>> | Record<string, unknown>;
+  set?(items: Record<string, unknown>): Promise<unknown>;
+}
+
+function validateSnapshot(entry: RawSnapshotEntry | null | undefined): ValidatedSnapshot | null {
   if (!entry || typeof entry !== 'object') return null;
   const id = String(entry.id || '').trim();
   if (!id) return null;
@@ -20,11 +46,11 @@ function validateSnapshot(entry) {
 
 // storage: a chrome.storage.session-like async {get,set} object, or null to
 // run purely in memory (unit tests, or environments without storage.session).
-export function createSelectionStore(storage) {
-  const map = new Map();
+export function createSelectionStore(storage: SessionStorageLike | null) {
+  const map = new Map<string, ValidatedSnapshot>();
   let hydrated = false;
-  let hydratePromise = null;
-  let persistTimer = null;
+  let hydratePromise: Promise<number> | null = null;
+  let persistTimer: number | null = null;
 
   async function hydrate() {
     if (hydrated) return map.size;
@@ -88,10 +114,10 @@ export function createSelectionStore(storage) {
     get size() { return map.size; },
     hydrate,
     flush: persistNow,
-    has(id) {
+    has(id: unknown) {
       return map.has(String(id || ''));
     },
-    get(id) {
+    get(id: unknown) {
       return map.get(String(id || '')) || null;
     },
     values() {
@@ -100,7 +126,7 @@ export function createSelectionStore(storage) {
     ids() {
       return Array.from(map.keys());
     },
-    add(item) {
+    add(item: RawSnapshotEntry | null | undefined) {
       const value = validateSnapshot(item);
       if (!value) return false;
       const isNew = !map.has(value.id);
@@ -108,12 +134,12 @@ export function createSelectionStore(storage) {
       schedulePersist();
       return isNew;
     },
-    remove(id) {
+    remove(id: unknown) {
       const had = map.delete(String(id || ''));
       if (had) schedulePersist();
       return had;
     },
-    toggle(item) {
+    toggle(item: RawSnapshotEntry | null | undefined) {
       const value = validateSnapshot(item);
       if (!value) return null;
       if (map.has(value.id)) {

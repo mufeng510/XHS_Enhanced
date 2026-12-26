@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    // 显式关闭 alwaysStrict：strict 在 tsc 语义族中隐含 alwaysStrict，而 esbuild
+    // 构建时会读取本文件并在产物前追加 "use strict" 指令（已实测）。扩展的
+    // extension/*.js 是提交进仓库的产物，必须与迁移前保持逐字节一致（仅模块
+    // 路径注释随 .js→.ts 改名），故此处关闭；对 tsc --noEmit 类型检查零影响。
+    "alwaysStrict": false,
+    "noEmit": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["chrome"],
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["src/**/*.ts"]
+}

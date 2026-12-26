@@ -3,13 +3,13 @@
 // when chrome.storage is unavailable (unit tests, plain browser) they fall
 // back to the page's localStorage exactly like the userscript did without GM
 // storage. Legacy userscript localStorage keys are migrated once.
-import { getChrome, getLocalStorage } from './env.js';
+import { getChrome, getLocalStorage } from './env';
 import {
   DEFAULT_THRESHOLD,
   parseThreshold,
   normalizeBatchScope,
   normalizeBatchLayout
-} from './pure.js';
+} from './pure';
 
 export const THRESHOLD_KEY = 'xhs-enhanced:popular-threshold';
 export const FOCUS_KEY = 'xhs-enhanced:focus-popular';
@@ -31,7 +31,7 @@ const LEGACY_LIBRARY_KEYS = Object.freeze([
   'xhs-enhanced:library-refresh-token'
 ]);
 
-function chromeStorage() {
+function chromeStorage(): chrome.storage.StorageArea | null {
   const chrome = getChrome();
   try {
     if (chrome && chrome.storage && chrome.storage.local) return chrome.storage.local;
@@ -40,18 +40,18 @@ function chromeStorage() {
 }
 
 // Preferences shared with the options page (threshold, focus mode).
-let thresholdCache = DEFAULT_THRESHOLD;
-let focusCache = false;
-let batchScopeCache = 'all';
-let batchLayoutCache = 'flat';
+let thresholdCache: number = DEFAULT_THRESHOLD;
+let focusCache: boolean = false;
+let batchScopeCache: 'cover' | 'inner' | 'all' = 'all';
+let batchLayoutCache: 'notes' | 'flat' = 'flat';
 
-function parseThresholdSafe(value) {
+function parseThresholdSafe(value: unknown): number {
   if (value == null) return DEFAULT_THRESHOLD;
   const parsed = parseThreshold(String(value));
   return parsed.ok ? parsed.value : DEFAULT_THRESHOLD;
 }
 
-function readLocal(key) {
+function readLocal(key: string): string {
   const storage = getLocalStorage();
   if (!storage) return '';
   try {
@@ -61,7 +61,7 @@ function readLocal(key) {
   }
 }
 
-function writeLocal(key, value) {
+function writeLocal(key: string, value: unknown): boolean {
   const storage = getLocalStorage();
   if (!storage) return false;
   try {
@@ -72,7 +72,7 @@ function writeLocal(key, value) {
   }
 }
 
-function removeLocal(key) {
+function removeLocal(key: string): void {
   const storage = getLocalStorage();
   if (!storage) return;
   try {
@@ -83,8 +83,8 @@ function removeLocal(key) {
 // One-time migration: the userscript kept the preference keys in the page's
 // localStorage. Move them into chrome.storage.local so all extension settings
 // live in one place, then drop the legacy copies.
-function migrateLegacyLocalStorage() {
-  const moved = [];
+function migrateLegacyLocalStorage(): [string, string][] {
+  const moved: [string, string][] = [];
   for (const key of PREF_KEYS) {
     const legacy = readLocal(key);
     if (legacy) {
@@ -95,7 +95,7 @@ function migrateLegacyLocalStorage() {
 }
 
 // Remove leftovers of the removed content-library feature from every store.
-function purgeLegacyLibraryKeys(store) {
+function purgeLegacyLibraryKeys(store: chrome.storage.StorageArea | null) {
   if (store) {
     try {
       const result = store.remove(LEGACY_LIBRARY_KEYS.slice());
@@ -138,7 +138,7 @@ async function hydrate() {
     purgeLegacyLibraryKeys(null);
     return;
   }
-  let items = {};
+  let items: Record<string, unknown> = {};
   try {
     items = (await store.get(STORAGE_KEYS.slice())) || {};
   } catch (_) {
@@ -150,7 +150,7 @@ async function hydrate() {
   batchLayoutCache = normalizeBatchLayout(items[BATCH_LAYOUT_KEY]);
   const legacy = migrateLegacyLocalStorage();
   if (legacy.length) {
-    const patch = {};
+    const patch: Record<string, unknown> = {};
     for (const [key, value] of legacy) {
       if (items[key]) continue;
       patch[key] = value;
@@ -180,7 +180,7 @@ async function hydrate() {
 // Resolved once at startup; the content script waits for this before init().
 export const ready = hydrate().catch(() => {});
 
-function persist(patch) {
+function persist(patch: Record<string, unknown>): boolean {
   const store = chromeStorage();
   const entries = Object.entries(patch);
   if (store) {
@@ -205,7 +205,7 @@ function persist(patch) {
 // and simply falling back to localStorage when chrome.storage is unavailable
 // (plain-browser / unit-test contexts).
 
-export function readStoredThreshold(storage) {
+export function readStoredThreshold(storage?: Storage | null): number {
   if (storage !== undefined) {
     // Explicit localStorage-like injection (unit tests / plain-browser fallback).
     if (!storage) return DEFAULT_THRESHOLD;
@@ -219,7 +219,7 @@ export function readStoredThreshold(storage) {
   return thresholdCache;
 }
 
-export function readStoredFocusPopular(storage) {
+export function readStoredFocusPopular(storage?: Storage | null): boolean {
   if (storage !== undefined) {
     if (!storage) return false;
     try {
@@ -233,14 +233,14 @@ export function readStoredFocusPopular(storage) {
 
 // Persist a threshold. Returns { ok, value, persisted }. The caller keeps
 // rendering from readStoredThreshold().
-export function writeStoredThreshold(value) {
+export function writeStoredThreshold(value: unknown) {
   const parsed = parseThreshold(value);
   if (!parsed.ok) return { ok: false, value: thresholdCache, persisted: false };
   thresholdCache = parsed.value;
   return { ok: true, value: thresholdCache, persisted: persist({ [THRESHOLD_KEY]: String(thresholdCache) }) };
 }
 
-export function writeStoredFocusPopular(value) {
+export function writeStoredFocusPopular(value: unknown) {
   focusCache = Boolean(value);
   return { ok: true, value: focusCache, persisted: persist({ [FOCUS_KEY]: focusCache ? '1' : '0' }) };
 }
@@ -249,7 +249,7 @@ export function writeStoredFocusPopular(value) {
 // Kept beside the threshold/focus prefs: same hydration/migration path. The
 // options page does not surface it (scope is chosen in the batch bar itself),
 // so it is hydrated the same way but has no dedicated writer UI elsewhere.
-export function readStoredBatchScope(storage) {
+export function readStoredBatchScope(storage?: Storage | null): 'cover' | 'inner' | 'all' {
   if (storage !== undefined) {
     if (!storage) return 'all';
     try {
@@ -262,7 +262,7 @@ export function readStoredBatchScope(storage) {
 }
 
 // Persist a scope. Returns { ok, value, persisted }.
-export function writeStoredBatchScope(value) {
+export function writeStoredBatchScope(value: unknown) {
   batchScopeCache = normalizeBatchScope(value);
   return { ok: true, value: batchScopeCache, persisted: persist({ [BATCH_SCOPE_KEY]: batchScopeCache }) };
 }
@@ -270,7 +270,7 @@ export function writeStoredBatchScope(value) {
 // --- Batch download layout ---------------------------------------------------
 // Same hydration path as the batch scope. Read by the batch downloader at
 // packaging time; written on the options page (批量下载组织方式).
-export function readStoredBatchLayout(storage) {
+export function readStoredBatchLayout(storage?: Storage | null): 'notes' | 'flat' {
   if (storage !== undefined) {
     if (!storage) return 'flat';
     try {
@@ -283,7 +283,7 @@ export function readStoredBatchLayout(storage) {
 }
 
 // Persist a layout. Returns { ok, value, persisted }.
-export function writeStoredBatchLayout(value) {
+export function writeStoredBatchLayout(value: unknown) {
   batchLayoutCache = normalizeBatchLayout(value);
   return { ok: true, value: batchLayoutCache, persisted: persist({ [BATCH_LAYOUT_KEY]: batchLayoutCache }) };
 }

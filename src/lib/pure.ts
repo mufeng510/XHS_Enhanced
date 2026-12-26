@@ -1,6 +1,6 @@
 // Pure, DOM-free logic: parsing, route predicates, token extraction, cover URL
 // helpers. Everything here is unit-tested in node without a browser.
-import { normalizeSpace } from './text.js';
+import { normalizeSpace } from './text';
 
 export const DEFAULT_THRESHOLD = 100;
 export const THRESHOLD_STORAGE_KEY = 'xhs-enhanced:popular-threshold';
@@ -17,14 +17,48 @@ const TOKEN_THEN_NOTE_ID_PATTERN = /"xsecToken"\s*:\s*"([^"]+)"(?:(?!"xsecToken"
 const OUTER_ENTRY_TOKEN_PATTERN = /"id"\s*:\s*"([0-9a-fA-F]+)"(?:(?!"id"\s*:\s*")[\s\S]){0,4000}?"ssrRendered"\s*:\s*(?:true|false)\s*,\s*"xsecToken"\s*:\s*"([^"]+)"/g;
 export const DETAIL_ROUTE_PATTERN = /^\/(?:explore|discovery\/item|search_result)\/[A-Za-z0-9]+$|^\/user\/profile\/[A-Za-z0-9]+\/[A-Za-z0-9]+$/;
 
-export function parseThreshold(value) {
+// 已观察到的 __INITIAL_STATE__ / note 详情片段形态。只声明代码会访问的键，值
+// 一律 unknown/可选：运行时逐字段探测（typeof / Array.isArray），类型不承诺
+// 存在性——这与迁移前 JS 的动态行为一致。
+interface RawImageInfoEntry {
+  imageScene?: unknown;
+  url?: unknown;
+}
+interface RawImageEntry {
+  urlDefault?: unknown;
+  urlPre?: unknown;
+  width?: unknown;
+  height?: unknown;
+  infoList?: unknown;
+}
+interface RawNoteDetail {
+  title?: unknown;
+  type?: unknown;
+  imageList?: unknown;
+}
+export interface SlimNoteImage {
+  urlDefault: string;
+  urlPre: string;
+  width: number;
+  height: number;
+  infoList: { imageScene: string; url: string }[];
+}
+export interface SlimNoteDetail {
+  title: string;
+  type: string;
+  imageList: SlimNoteImage[];
+}
+// __INITIAL_STATE__ 里任意层级的节点：对象、数组或空值（递归数组成员同型）。
+type StateNode = Record<string, unknown> | StateNode[] | null | undefined;
+
+export function parseThreshold(value: unknown): { ok: false } | { ok: true; value: number } {
   const text = String(value == null ? '' : value);
   if (!/^(?:0|[1-9]\d*)$/.test(text)) return { ok: false };
   const parsed = Number(text);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? { ok: true, value: parsed } : { ok: false };
 }
 
-export function parseLikeCount(input) {
+export function parseLikeCount(input: unknown): { ok: false; reason: string } | { ok: true; value: number; normalized: string } {
   const original = normalizeSpace(input);
   if (!original) return { ok: false, reason: 'empty' };
   const groupedInteger = /^(?:\d+|\d{1,3}(?:[ ,，]\d{3})+)$/.test(original);
@@ -40,7 +74,7 @@ export function parseLikeCount(input) {
   return { ok: true, value, normalized: compact.toLowerCase() };
 }
 
-export function isTargetRoute(pathname) {
+export function isTargetRoute(pathname: unknown): boolean {
   // Home feed (/explore), search result list and user profile pages carry note
   // cards; /explore/<id> etc. are note detail views and are excluded by the
   // exact match.
@@ -48,24 +82,24 @@ export function isTargetRoute(pathname) {
   return path === '/search_result' || path === '/explore' || path.startsWith('/user/profile/');
 }
 
-export function isProfileRoute(pathname) {
+export function isProfileRoute(pathname: unknown): boolean {
   const path = String(pathname || '').split('?')[0];
   return path.startsWith('/user/profile/');
 }
 
-export function isDetailRoute(pathname) {
+export function isDetailRoute(pathname: unknown): boolean {
   const path = String(pathname || '').split('?')[0];
   return DETAIL_ROUTE_PATTERN.test(path);
 }
 
-export function getNoteIdFromHref(href) {
+export function getNoteIdFromHref(href: unknown): string {
   const text = String(href == null ? '' : href);
   if (!text) return '';
   const match = text.match(NOTE_ID_PATTERN);
   return match ? match[1] : '';
 }
 
-export function parseQueryValue(query, key) {
+export function parseQueryValue(query: unknown, key: string): string {
   if (!query || !key) return '';
   const text = String(query);
   const match = text.match(new RegExp('[?&]' + key + '=([^&\\s#]+)'));
@@ -78,12 +112,12 @@ export function parseQueryValue(query, key) {
   }
 }
 
-export function getXsecTokenFromHref(href) {
+export function getXsecTokenFromHref(href: unknown): string {
   const text = String(href == null ? '' : href);
   return parseQueryValue(text, XSEC_TOKEN_QUERY);
 }
 
-export function collectTokensFromStateObject(value, map, depth, seen) {
+export function collectTokensFromStateObject(value: StateNode, map: Record<string, string>, depth: number, seen: WeakSet<object> | null): void {
   if (!value || depth > 12) return;
   if (typeof value !== 'object') return;
   if (seen) {
@@ -100,18 +134,18 @@ export function collectTokensFromStateObject(value, map, depth, seen) {
   const token = typeof value.xsecToken === 'string' ? value.xsecToken : '';
   if (id && token && !map[id]) map[id] = token;
   const keys = Object.keys(value);
-  const preferred = [];
-  const rest = [];
+  const preferred: string[] = [];
+  const rest: string[] = [];
   for (let i = 0; i < keys.length; i += 1) {
     const key = keys[i];
     if (key === 'notes' || key === 'note' || key === 'noteCard' || key === 'noteDetailMap' || key === 'user' || key === 'feed') preferred.push(key);
     else rest.push(key);
   }
   const ordered = preferred.length ? preferred.concat(rest) : keys;
-  for (let i = 0; i < ordered.length; i += 1) collectTokensFromStateObject(value[ordered[i]], map, depth + 1, seen);
+  for (let i = 0; i < ordered.length; i += 1) collectTokensFromStateObject(value[ordered[i]] as StateNode, map, depth + 1, seen);
 }
 
-export function findTokenForNoteIdInState(value, noteId, depth, seen) {
+export function findTokenForNoteIdInState(value: StateNode, noteId: string, depth: number, seen: WeakSet<object> | null): string {
   if (!value || !noteId || depth > 12) return '';
   if (typeof value !== 'object') return '';
   if (seen) {
@@ -131,8 +165,8 @@ export function findTokenForNoteIdInState(value, noteId, depth, seen) {
   const token = typeof value.xsecToken === 'string' ? value.xsecToken : '';
   if (id === noteId && token) return token;
   const keys = Object.keys(value);
-  const preferred = [];
-  const rest = [];
+  const preferred: string[] = [];
+  const rest: string[] = [];
   for (let i = 0; i < keys.length; i += 1) {
     const key = keys[i];
     if (key === 'notes' || key === 'note' || key === 'noteCard' || key === 'noteDetailMap' || key === 'user' || key === 'feed' || key === noteId) preferred.push(key);
@@ -140,7 +174,7 @@ export function findTokenForNoteIdInState(value, noteId, depth, seen) {
   }
   const ordered = preferred.length ? preferred.concat(rest) : keys;
   for (let i = 0; i < ordered.length; i += 1) {
-    const found = findTokenForNoteIdInState(value[ordered[i]], noteId, depth + 1, seen);
+    const found = findTokenForNoteIdInState(value[ordered[i]] as StateNode, noteId, depth + 1, seen);
     if (found) return found;
   }
   return '';
@@ -152,7 +186,9 @@ export function findTokenForNoteIdInState(value, noteId, depth, seen) {
 // `undefined` and `new Map([])` are valid for the page but not for JSON, so
 // they degrade to null before parsing. Strict parse first, then progressively
 // looser rewrites.
-export function parseInitialStateFromScriptText(text) {
+// 返回 any 是刻意的：JSON.parse 的产物未经校验、形态多变，消费端（本文件与
+// content/index）各自做运行时探测，窄化成具体接口反而要撒谎。
+export function parseInitialStateFromScriptText(text: unknown): any {
   const source = String(text == null ? '' : text);
   if (!source || source.indexOf('__INITIAL_STATE__') < 0) return null;
   const anchor = source.indexOf('__INITIAL_STATE__');
@@ -174,9 +210,9 @@ export function parseInitialStateFromScriptText(text) {
     return JSON.parse(jsonText);
   } catch (_) {
     const fixes = [
-      value => value.replace(/\bundefined\b/g, 'null'),
-      value => value.replace(/\bundefined\b/g, 'null').replace(/\bnew\s+(?:Map|Set)\(\s*\[\s*\]\s*\)/g, 'null'),
-      value => value.replace(/\bundefined\b/g, 'null').replace(/\bnew\s+(?:Map|Set)\(\s*\[[\s\S]*?\]\s*\)/g, 'null')
+      (value: string) => value.replace(/\bundefined\b/g, 'null'),
+      (value: string) => value.replace(/\bundefined\b/g, 'null').replace(/\bnew\s+(?:Map|Set)\(\s*\[\s*\]\s*\)/g, 'null'),
+      (value: string) => value.replace(/\bundefined\b/g, 'null').replace(/\bnew\s+(?:Map|Set)\(\s*\[[\s\S]*?\]\s*\)/g, 'null')
     ];
     for (const fix of fixes) {
       try {
@@ -187,7 +223,7 @@ export function parseInitialStateFromScriptText(text) {
   }
 }
 
-function scanBalancedObject(source, start) {
+function scanBalancedObject(source: string, start: number): number {
   const stack = [source[start]];
   let inString = false;
   let escaped = false;
@@ -215,14 +251,14 @@ function scanBalancedObject(source, start) {
 // downloader needs, so it can cross the runtime message boundary without
 // dragging megabytes of unrelated state along. Returns null when the note
 // or its imageList is missing.
-export function slimNoteDetail(note) {
+export function slimNoteDetail(note: RawNoteDetail | null | undefined): SlimNoteDetail | null {
   const value = note && typeof note === 'object' ? note : null;
   if (!value) return null;
   const rawList = Array.isArray(value.imageList) ? value.imageList : [];
-  const imageList = [];
+  const imageList: SlimNoteImage[] = [];
   for (const item of rawList) {
     if (!item || typeof item !== 'object') continue;
-    const infoList = [];
+    const infoList: { imageScene: string; url: string }[] = [];
     if (Array.isArray(item.infoList)) {
       for (const entry of item.infoList) {
         if (!entry || typeof entry !== 'object') continue;
@@ -253,7 +289,7 @@ export function slimNoteDetail(note) {
 // Batch-download layout preference. 'notes' (default) keeps the per-note
 // folder; 'flat' drops every image into a single folder instead.
 export const BATCH_LAYOUT_VALUES = Object.freeze(['notes', 'flat']);
-export function normalizeBatchLayout(value) {
+export function normalizeBatchLayout(value: unknown): 'notes' | 'flat' {
   const text = String(value == null ? '' : value).trim().toLowerCase();
   return text === 'notes' ? 'notes' : 'flat';
 }
@@ -261,12 +297,12 @@ export function normalizeBatchLayout(value) {
 // Batch-download scope preference. 'all' is the safe default (cover + inner);
 // anything unexpected degrades to it rather than downloading nothing.
 export const BATCH_SCOPE_VALUES = Object.freeze(['cover', 'inner', 'all']);
-export function normalizeBatchScope(value) {
+export function normalizeBatchScope(value: unknown): 'cover' | 'inner' | 'all' {
   const text = String(value == null ? '' : value).trim().toLowerCase();
   return text === 'cover' || text === 'inner' ? text : 'all';
 }
 
-export function extractNoteFromInitialStateHtml(htmlText) {
+export function extractNoteFromInitialStateHtml(htmlText: unknown): SlimNoteDetail | null {
   const text = String(htmlText == null ? '' : htmlText);
   const marker = '__INITIAL_STATE__=';
   const anchor = text.indexOf(marker);
@@ -280,7 +316,7 @@ export function extractNoteFromInitialStateHtml(htmlText) {
   const state = parseInitialStateFromScriptText(scriptText);
   const noteMap = state && state.note && state.note.noteDetailMap;
   if (!noteMap || typeof noteMap !== 'object') return null;
-  const first = Object.values(noteMap)[0];
+  const first = Object.values(noteMap)[0] as { note?: RawNoteDetail } | null | undefined;
   const note = first && first.note;
   return slimNoteDetail(note);
 }
@@ -289,7 +325,7 @@ export function extractNoteFromInitialStateHtml(htmlText) {
 // default (transcoded, browser-friendly) rendition, then the preview, then
 // the named WB_* scenes from infoList. Masters are reached separately via
 // coverUrlCandidates(), so plain urlDefault variants are enough here.
-export function pickBestImageUrl(image) {
+export function pickBestImageUrl(image: RawImageEntry | null | undefined): string {
   if (!image || typeof image !== 'object') return '';
   const direct = String(image.urlDefault || '').trim() || String(image.urlPre || '').trim();
   if (direct) return direct;
@@ -304,18 +340,18 @@ export function pickBestImageUrl(image) {
 }
 
 
-export function buildShareLink(id, token) {
+export function buildShareLink(id: string, token: string | undefined): string {
   if (!id) return '';
   const link = SHARE_BASE + 'explore/' + id;
   if (token) return link + '?' + XSEC_TOKEN_QUERY + '=' + encodeURIComponent(token) + '&xsec_source=' + XSEC_SOURCE_VALUE;
   return link;
 }
 
-export function signatureFor(route, likeRaw) {
+export function signatureFor(route: string, likeRaw: string | undefined): string {
   return `${route}${likeRaw || ''}`;
 }
 
-export function toNoWatermarkCoverUrl(input, base) {
+export function toNoWatermarkCoverUrl(input: unknown, base?: string | null): string {
   const raw = normalizeSpace(input);
   if (!raw) return '';
   if (/^(?:data:|blob:)/i.test(raw)) return raw;
@@ -328,7 +364,7 @@ export function toNoWatermarkCoverUrl(input, base) {
     if (/imageview2|x-oss-process|watermark/i.test(url.search)) {
       url.search = '';
     } else {
-      const dropKeys = [];
+      const dropKeys: string[] = [];
       url.searchParams.forEach((value, key) => {
         const k = String(key).toLowerCase();
         const v = String(value).toLowerCase();
@@ -343,7 +379,7 @@ export function toNoWatermarkCoverUrl(input, base) {
   }
 }
 
-export function pickLargestFromSrcset(srcset) {
+export function pickLargestFromSrcset(srcset: unknown): string {
   const text = normalizeSpace(srcset);
   if (!text) return '';
   let bestUrl = '';
@@ -372,7 +408,7 @@ export function pickLargestFromSrcset(srcset) {
 // /{12-digit timestamp}/{32-hex token}/ signed prefix and keep the remainder --
 // the scene segment (notes_pre_post, note_pre_post_uhdr, spectrum, or nothing) is
 // part of the key, so probing ci with the bare trace id 404s.
-export function toCdnObjectPath(input, base) {
+export function toCdnObjectPath(input: unknown, base?: string | null): string {
   const raw = normalizeSpace(input);
   if (!raw || /^(?:data:|blob:)/i.test(raw)) return '';
   let path = '';
@@ -386,17 +422,18 @@ export function toCdnObjectPath(input, base) {
   if (!path) return '';
   const signed = path.match(/^\d{12}\/[0-9a-f]+\/(.+)$/i);
   const body = signed ? signed[1] : path;
-  const traceId = body.split('/').pop();
+  // split() 的结果数组恒非空，pop() 实际不会返回 undefined（类型标注层面的非空断言）。
+  const traceId = body.split('/').pop()!;
   return /^[0-9a-z_]{8,}$/i.test(traceId) ? body : '';
 }
 
-export function coverUrlCandidates(raw) {
+export function coverUrlCandidates(raw: unknown): string[] {
   const original = normalizeSpace(raw);
   if (!original) return [];
   if (/^(?:data:|blob:)/i.test(original)) return [original];
   const normalized = toNoWatermarkCoverUrl(original);
-  const out = [];
-  const push = value => {
+  const out: string[] = [];
+  const push = (value: unknown) => {
     const text = normalizeSpace(value);
     if (!text || out.indexOf(text) >= 0) return;
     out.push(text);
@@ -422,12 +459,12 @@ export function coverUrlCandidates(raw) {
   return out.slice(0, 6);
 }
 
-export function isForcedJpegCandidate(url) {
+export function isForcedJpegCandidate(url: unknown): boolean {
   return /[?&]imageView2\/format\/jpe?g(?:$|[/?&])/i.test(String(url || ''));
 }
 
 
-export function resolveCoverExtFromMime(mimeType) {
+export function resolveCoverExtFromMime(mimeType: unknown): string {
   const mime = normalizeSpace(String(mimeType == null ? '' : mimeType).split(';')[0]).toLowerCase();
   if (mime === 'image/jpeg' || mime === 'image/jpg') return 'jpg';
   if (mime === 'image/png') return 'png';
@@ -438,7 +475,7 @@ export function resolveCoverExtFromMime(mimeType) {
   return '';
 }
 
-export function resolveCoverExtFromUrl(sourceUrl) {
+export function resolveCoverExtFromUrl(sourceUrl: unknown): string {
   let path = '';
   try {
     const base = (globalThis.location && globalThis.location.href) || SHARE_BASE;
@@ -454,14 +491,14 @@ export function resolveCoverExtFromUrl(sourceUrl) {
   return ext === 'jpe' || ext === 'jpeg' ? 'jpg' : ext;
 }
 
-export function buildCoverFileName(noteId, sourceUrl, mimeType) {
+export function buildCoverFileName(noteId: unknown, sourceUrl: unknown, mimeType: unknown): string {
   const sanitizedId = String(noteId == null ? '' : noteId).replace(/[^A-Za-z0-9_-]/g, '');
   const baseName = sanitizedId ? 'xhs-note-' + sanitizedId : 'xhs-cover';
   const ext = resolveCoverExtFromMime(mimeType) || resolveCoverExtFromUrl(sourceUrl) || 'jpg';
   return baseName + '.' + ext;
 }
 
-export function guessImageMimeFromUrl(url) {
+export function guessImageMimeFromUrl(url: unknown): string {
   const text = String(url || '').toLowerCase();
   if (text.indexOf('.png') >= 0) return 'image/png';
   if (text.indexOf('.webp') >= 0 || text.indexOf('webp') >= 0) return 'image/webp';
@@ -469,7 +506,7 @@ export function guessImageMimeFromUrl(url) {
   return 'image/jpeg';
 }
 
-export function sniffImageMimeFromBytes(bytes) {
+export function sniffImageMimeFromBytes(bytes: Uint8Array | null | undefined): string {
   if (!bytes || bytes.length < 4) return '';
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
   if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
@@ -487,18 +524,17 @@ export function sniffImageMimeFromBytes(bytes) {
   return '';
 }
 
-export function looksLikeImageBytes(bytes) {
+export function looksLikeImageBytes(bytes: Uint8Array | null | undefined): boolean {
   return sniffImageMimeFromBytes(bytes) !== '';
 }
 
-export function isJpegBlob(blob) {
+export function isJpegBlob(blob: Blob | null | undefined): boolean {
   const type = normalizeSpace(blob && blob.type).toLowerCase();
   return type === 'image/jpeg' || type === 'image/jpg';
 }
 
-export function parseBaseUrl(value) {
+export function parseBaseUrl(value: unknown): { ok: boolean; value: string } {
   const text = normalizeSpace(value).replace(/\/+$/, '');
   if (!text || !/^https?:\/\/\S+$/i.test(text)) return { ok: false, value: '' };
   return { ok: true, value: text };
 }
-

@@ -7,26 +7,28 @@ import {
   writeStoredThreshold,
   readStoredBatchLayout,
   writeStoredBatchLayout
-} from '../lib/settings.js';
-import { parseThreshold } from '../lib/pure.js';
-import { normalizeSpace } from '../lib/text.js';
+} from '../lib/settings';
+import { parseThreshold } from '../lib/pure';
+import { normalizeSpace } from '../lib/text';
 
+// 表单元素形态：getElementById 返回 HTMLElement | null，value/checked 需要
+// 的具体控件类型在下方逐个断言。
 const els = {
-  threshold: document.getElementById('popular-threshold'),
-  thresholdStatus: document.getElementById('threshold-status'),
-  layoutStatus: document.getElementById('layout-status'),
-  layoutNotes: document.getElementById('batch-layout-notes'),
-  layoutFlat: document.getElementById('batch-layout-flat')
+  threshold: document.getElementById('popular-threshold') as HTMLInputElement | null,
+  thresholdStatus: document.getElementById('threshold-status') as HTMLElement | null,
+  layoutStatus: document.getElementById('layout-status') as HTMLElement | null,
+  layoutNotes: document.getElementById('batch-layout-notes') as HTMLInputElement | null,
+  layoutFlat: document.getElementById('batch-layout-flat') as HTMLInputElement | null
 };
 
-function setPrefStatus(node, message, isError) {
+function setPrefStatus(node: HTMLElement | null, message: string, isError: boolean): void {
   if (!node) return;
   node.textContent = message || '';
   if (isError) node.setAttribute('data-error', 'true');
   else node.removeAttribute('data-error');
 }
 
-function onThresholdChange() {
+function onThresholdChange(): void {
   const raw = normalizeSpace(els.threshold ? els.threshold.value : '');
   const parsed = parseThreshold(raw);
   if (!parsed.ok) {
@@ -37,7 +39,7 @@ function onThresholdChange() {
   setPrefStatus(els.thresholdStatus, persisted ? '已保存，所有页面即时生效' : '已应用，但未能持久化（存储不可用）', !persisted);
 }
 
-function onLayoutChange() {
+function onLayoutChange(): void {
   const layout = els.layoutFlat && els.layoutFlat.checked ? 'flat' : 'notes';
   const result = writeStoredBatchLayout(layout);
   setPrefStatus(
@@ -49,7 +51,7 @@ function onLayoutChange() {
   );
 }
 
-function fillForm() {
+function fillForm(): void {
   if (els.threshold) els.threshold.value = String(readStoredThreshold());
   const layout = readStoredBatchLayout();
   if (els.layoutNotes && els.layoutFlat) {

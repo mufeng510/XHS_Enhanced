@@ -12,6 +12,21 @@ const VERSION_NEEDED = 20;
 const FLAG_UTF8 = 0x0800;
 const METHOD_STORED = 0;
 
+interface ZipEntry {
+  name: string;
+  bytes: Uint8Array | null;
+}
+
+// buildZip 内部条目：localOffset 由后续循环写入（map 阶段尚不可知），因此
+// map 的产物需要断言到这里补齐。
+interface PreparedEntry {
+  nameBytes: Uint8Array;
+  data: Uint8Array;
+  crc: number;
+  size: number;
+  localOffset: number;
+}
+
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n += 1) {
@@ -24,7 +39,7 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-export function crc32(bytes) {
+export function crc32(bytes: Uint8Array | null | undefined): number {
   const buf = bytes || new Uint8Array(0);
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i += 1) {
@@ -37,7 +52,7 @@ export function crc32(bytes) {
 // set become spaces, leading/trailing dots and spaces are dropped, Windows
 // reserved device names are prefixed, and the result is truncated to
 // maxLength Unicode code points. CJK is preserved.
-export function sanitizeFileName(value, fallback = 'untitled', maxLength = 40) {
+export function sanitizeFileName(value: unknown, fallback: string = 'untitled', maxLength: number = 40): string {
   const text = String(value == null ? '' : value);
   // eslint-disable-next-line no-control-regex
   const cleaned = text
@@ -55,16 +70,16 @@ export function sanitizeFileName(value, fallback = 'untitled', maxLength = 40) {
   return name || fallback;
 }
 
-function pad2(value) {
+function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
-function asValidDate(value) {
-  const time = value && typeof value.getTime === 'function' ? value.getTime() : NaN;
+function asValidDate(value: unknown): Date {
+  const time = value && typeof (value as Date).getTime === 'function' ? (value as Date).getTime() : NaN;
   return Number.isFinite(time) ? new Date(time) : new Date();
 }
 
-export function buildBatchZipFileName(now, count, partIndex = 0, partTotal = 1) {
+export function buildBatchZipFileName(now: unknown, count: unknown, partIndex: number = 0, partTotal: number = 1): string {
   const date = asValidDate(now);
   const stamp = String(date.getFullYear())
     + pad2(date.getMonth() + 1)
@@ -76,7 +91,7 @@ export function buildBatchZipFileName(now, count, partIndex = 0, partTotal = 1) 
   return partTotal > 1 ? `${base}_part${partIndex + 1}.zip` : `${base}.zip`;
 }
 
-export function buildNoteFolderName(index, noteId, title) {
+export function buildNoteFolderName(index: unknown, noteId: unknown, title: unknown): string {
   const seq = String((Number(index) || 0) + 1).padStart(3, '0');
   const id = sanitizeFileName(noteId, 'note');
   const suffix = sanitizeFileName(title, '', 30);
@@ -85,7 +100,7 @@ export function buildNoteFolderName(index, noteId, title) {
 
 // Flat layout: pack every image under one prefix instead of one folder per
 // note. The seq prefix keeps extraction order; noteId keeps names unique.
-export function buildFlatEntryName(index, noteId, fileName) {
+export function buildFlatEntryName(index: unknown, noteId: unknown, fileName: unknown): string {
   const seq = String((Number(index) || 0) + 1).padStart(3, '0');
   const id = sanitizeFileName(noteId, 'note');
   const file = sanitizeFileName(String(fileName || 'image.jpg').replace(/^\/+/, ''), 'image.jpg', 120);
@@ -94,7 +109,7 @@ export function buildFlatEntryName(index, noteId, fileName) {
 
 // order 0 renders as "01_封面", order >= 1 as "02", "03"... — covers stay
 // first inside each note folder per the design doc.
-export function buildImageFileName(order, ext, isCover = false) {
+export function buildImageFileName(order: unknown, ext: unknown, isCover: boolean = false): string {
   const seq = pad2((Number(order) || 0) + 1);
   const safeExt = sanitizeFileName(String(ext || 'jpg').replace(/^\.+/, ''), 'jpg', 8).toLowerCase();
   return `${seq}${isCover ? '_封面' : ''}.${safeExt}`;
@@ -102,11 +117,11 @@ export function buildImageFileName(order, ext, isCover = false) {
 
 // Partition entries into parts no bigger than maxBytes. An entry larger than
 // maxBytes gets its own part (never dropped, never split).
-export function splitZipEntries(entries, maxBytes = MAX_ZIP_BYTES) {
+export function splitZipEntries(entries: ZipEntry[] | null | undefined, maxBytes: number = MAX_ZIP_BYTES): ZipEntry[][] {
   const limit = Number(maxBytes) > 0 ? Number(maxBytes) : MAX_ZIP_BYTES;
   const list = Array.isArray(entries) ? entries : [];
-  const parts = [];
-  let current = [];
+  const parts: ZipEntry[][] = [];
+  let current: ZipEntry[] = [];
   let currentBytes = 0;
   for (const entry of list) {
     const size = entry && entry.bytes ? entry.bytes.length : 0;
@@ -122,7 +137,7 @@ export function splitZipEntries(entries, maxBytes = MAX_ZIP_BYTES) {
   return parts;
 }
 
-function dosDateTime(date) {
+function dosDateTime(date: unknown): { time: number; day: number } {
   const d = asValidDate(date);
   const year = Math.max(1980, d.getFullYear());
   const time = ((d.getHours() & 0x1f) << 11) | ((d.getMinutes() & 0x3f) << 5) | ((d.getSeconds() >>> 1) & 0x1f);
@@ -130,14 +145,14 @@ function dosDateTime(date) {
   return { time, day };
 }
 
-function encodeName(name) {
+function encodeName(name: unknown): Uint8Array {
   const value = String(name == null ? '' : name).replace(/\\/g, '/');
   return new TextEncoder().encode(value);
 }
 
 // entries: [{ name, bytes: Uint8Array }]. Throws when the payload would
 // exceed 4 GiB (no ZIP64); callers must pre-split with splitZipEntries.
-export function buildZip(entries, options = {}) {
+export function buildZip(entries: ZipEntry[] | null | undefined, options: { now?: unknown } = {}): Uint8Array<ArrayBuffer> {
   const list = Array.isArray(entries) ? entries : [];
   const { time, day } = dosDateTime(options.now);
   const prepared = list.map(entry => {
@@ -145,7 +160,7 @@ export function buildZip(entries, options = {}) {
     const data = entry && entry.bytes instanceof Uint8Array ? entry.bytes
       : entry && entry.bytes ? new Uint8Array(entry.bytes) : new Uint8Array(0);
     return { nameBytes, data, crc: crc32(data), size: data.length };
-  });
+  }) as PreparedEntry[];
   let offset = 0;
   let centralBytes = 0;
   for (const item of prepared) {

@@ -1,10 +1,10 @@
 (() => {
-  // src/lib/remote.js
+  // src/lib/remote.ts
   var FETCH_MESSAGE = "xhs-enhanced:fetch";
   var COLLECT_NOTE_VIA_TAB_MESSAGE = "xhs-enhanced:collect-note-via-tab";
   var COLLECT_NOTE_MESSAGE = "xhs-enhanced:collect-note";
 
-  // src/lib/zip.js
+  // src/lib/zip.ts
   var MAX_ZIP_BYTES = 200 * 1024 * 1024;
   var CRC_TABLE = (() => {
     const table = new Uint32Array(256);
@@ -18,7 +18,7 @@
     return table;
   })();
 
-  // src/lib/listing.js
+  // src/lib/listing.ts
   var LISTING_INJECT_FILES_MESSAGE = "xhs-enhanced:listing-inject-files";
   var LISTING_TRUSTED_CLICK_MESSAGE = "xhs-enhanced:listing-trusted-click";
   var LISTING_INSTALL_SKU_HOOK_MESSAGE = "xhs-enhanced:listing-install-sku-hook";
@@ -37,7 +37,7 @@
     "done"
   ]);
 
-  // src/background/index.js
+  // src/background/index.ts
   var MAX_BODY_BYTES = 32 * 1024 * 1024;
   var STATIC_EXACT_HOSTS = /* @__PURE__ */ new Set(["ci.xiaohongshu.com", "img.xiaohongshu.com", "qimg.xiaohongshu.com"]);
   var SAFE_METHODS = /* @__PURE__ */ new Set(["GET", "HEAD"]);

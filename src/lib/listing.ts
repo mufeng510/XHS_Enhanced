@@ -2,8 +2,8 @@
 // 输入来自 goods-detail 采集，输出给 ark.xiaohongshu.com 的 content script 驱动表单。
 // 这里只放无副作用的函数，便于 node:test 直接验证。
 
-import { sanitizeFileName } from './zip.js';
-import { normalizeSpace } from './text.js';
+import { sanitizeFileName } from './zip';
+import { normalizeSpace } from './text';
 
 export const LISTING_PAYLOAD_KEY = 'xhs-enhanced:listing-payload';
 export const LISTING_STATE_KEY = 'xhs-enhanced:listing-state';
@@ -29,13 +29,13 @@ export const LISTING_STEPS = Object.freeze([
   'idle', 'folder', 'upload', 'create', 'detail', 'specs', 'pricing', 'service', 'submit', 'done'
 ]);
 
-function pad2(value) {
+function pad2(value: number): string {
   return String(value).padStart(2, '0');
 }
 
 // `<商品标题>-<时间戳>.zip` 同款时间戳：YYYYMMDD_HHmm。
-export function listingStamp(now) {
-  const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
+export function listingStamp(now: unknown): string {
+  const date = (now && typeof (now as Date).getTime === 'function' && !Number.isNaN((now as Date).getTime())) ? (now as Date) : new Date();
   return String(date.getFullYear())
     + pad2(date.getMonth() + 1)
     + pad2(date.getDate())
@@ -46,7 +46,7 @@ export function listingStamp(now) {
 
 // 与下载功能同一语义：把 imageView2 里的 format 改成 png（高清无损），但保留
 // 原查询串的其它参数（签名等），避免 toHDGoodsUrl 整段替换 query 破坏签名。
-export function toListingImageUrl(url) {
+export function toListingImageUrl(url: unknown): string {
   const text = String(url || '');
   if (!/^https?:\/\//i.test(text)) return text;
   if (/format\/(webp|avif|heic)/i.test(text)) {
@@ -56,7 +56,7 @@ export function toListingImageUrl(url) {
 }
 
 // 商品页 document.title 只是「商品详情」；真正标题在「商品名称」列表项里。
-export function extractProductTitle(doc) {
+export function extractProductTitle(doc: Document | null | undefined): string {
   if (!doc || typeof doc.querySelectorAll !== 'function') return '';
   const labels = Array.from(doc.querySelectorAll('p.name'));
   const label = labels.find(el => normalizeSpace(el.textContent) === '商品名称');
@@ -65,7 +65,7 @@ export function extractProductTitle(doc) {
 }
 
 // 用户规则：采集到的标题在「·」处截断，去掉首段品牌名；再按 ark 的 60 字上限截断。
-export function buildListingTitle(rawTitle, maxLength = TITLE_MAX) {
+export function buildListingTitle(rawTitle: unknown, maxLength: number = TITLE_MAX): string {
   const text = normalizeSpace(rawTitle || '');
   const parts = text.split('·');
   const core = parts.length > 1 ? parts.slice(1).join('·').trim() : text;
@@ -76,31 +76,31 @@ export function buildListingTitle(rawTitle, maxLength = TITLE_MAX) {
 }
 
 // 图片空间按月归档：顶层文件夹名 YYYY-MM（本地时间）。
-export function buildMonthFolderName(now) {
-  const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
+export function buildMonthFolderName(now: unknown): string {
+  const date = (now && typeof (now as Date).getTime === 'function' && !Number.isNaN((now as Date).getTime())) ? (now as Date) : new Date();
   return String(date.getFullYear()) + '-' + pad2(date.getMonth() + 1);
 }
 
 // 文件夹名上限 20 字。同名已存在时追加 `-MMDDHHmm`（仍能塞进 20 字）。
-export function buildFolderName(title, exists, now) {
+export function buildFolderName(title: unknown, exists: unknown, now: unknown): string {
   const base = sanitizeFileName(title || '', '商品', FOLDER_NAME_MAX);
   if (!exists) return Array.from(base).slice(0, FOLDER_NAME_MAX).join('');
-  const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
+  const date = (now && typeof (now as Date).getTime === 'function' && !Number.isNaN((now as Date).getTime())) ? (now as Date) : new Date();
   const suffix = '-' + pad2(date.getMonth() + 1) + pad2(date.getDate()) + pad2(date.getHours()) + pad2(date.getMinutes());
   const room = FOLDER_NAME_MAX - suffix.length;
   return Array.from(base).slice(0, Math.max(1, room)).join('') + suffix;
 }
 
 // 测试期：每轮文件夹名带秒级时间戳，避免同一分钟内重跑撞名。
-export function buildTestFolderName(title, now) {
-  const date = (now && typeof now.getTime === 'function' && !Number.isNaN(now.getTime())) ? now : new Date();
+export function buildTestFolderName(title: unknown, now: unknown): string {
+  const date = (now && typeof (now as Date).getTime === 'function' && !Number.isNaN((now as Date).getTime())) ? (now as Date) : new Date();
   const suffix = '-' + pad2(date.getMonth() + 1) + pad2(date.getDate())
     + pad2(date.getHours()) + pad2(date.getMinutes()) + pad2(date.getSeconds());
   const base = sanitizeFileName(title || '', '商品', FOLDER_NAME_MAX);
   return Array.from(base).slice(0, Math.max(1, FOLDER_NAME_MAX - suffix.length)).join('') + suffix;
 }
 
-function findPriceDeep(value, depth = 0) {
+function findPriceDeep(value: unknown, depth: number = 0): string | null {
   if (value == null || depth > 4) return null;
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) return String(value);
   if (typeof value === 'string') {
@@ -118,12 +118,12 @@ function findPriceDeep(value, depth = 0) {
     const preferred = ['price', 'salePrice', 'minPrice', 'priceText', 'salePriceText', 'promoPrice', 'finalPrice'];
     for (const key of preferred) {
       if (Object.prototype.hasOwnProperty.call(value, key)) {
-        const hit = findPriceDeep(value[key], depth + 1);
+        const hit = findPriceDeep((value as Record<string, unknown>)[key], depth + 1);
         if (hit) return hit;
       }
     }
     for (const key of Object.keys(value)) {
-      const hit = findPriceDeep(value[key], depth + 1);
+      const hit = findPriceDeep((value as Record<string, unknown>)[key], depth + 1);
       if (hit) return hit;
     }
   }
@@ -132,8 +132,8 @@ function findPriceDeep(value, depth = 0) {
 
 // 从 /toc/variant 完整响应体抽价格。结构随页面版本变化，故做深度容忍搜索；
 // 抽不到时调用方用页面展示价兜底。
-export function extractSkuPrices(body) {
-  let data;
+export function extractSkuPrices(body: unknown): (string | null)[] {
+  let data: any; // JSON.parse 边界：结构与可信度由下方运行时探测决定
   try { data = JSON.parse(String(body || '')); } catch (_) { return []; }
   const templates = data && data.data && data.data.template_data;
   if (!Array.isArray(templates)) return [];
@@ -146,8 +146,8 @@ export function extractSkuPrices(body) {
 const PRICE_KEYS = ['priceText', 'price', 'salePrice', 'finalPrice', 'promoPrice', 'salePriceText', 'minPrice', 'dealPrice'];
 const SPEC_VALUE_KEYS = ['value', 'specValue', 'text', 'name', 'title'];
 
-function specValuesOf(node) {
-  const values = [];
+function specValuesOf(node: Record<string, unknown>) {
+  const values: string[] = [];
   for (const key of SPEC_VALUE_KEYS) {
     const raw = node[key];
     if (typeof raw === 'string' || typeof raw === 'number') {
@@ -174,17 +174,17 @@ function specValuesOf(node) {
 
 // 规格值可能带括号说明（如 "73【建议60-70cm】"），千帆价格表往往只显示
 // 短值 "73"；查表时两种写法都要能命中。
-export function shortSpecValue(value) {
+export function shortSpecValue(value: unknown): string {
   return String(value == null ? '' : value)
     .replace(/[【\[(（][^】\])）]*[】\])）]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function extractVariantPriceMap(body) {
-  let data;
+export function extractVariantPriceMap(body: unknown): Record<string, string> {
+  let data: any; // JSON.parse 边界：结构随页面版本变化，全部走运行时探测
   try { data = JSON.parse(String(body || '')); } catch (_) { return {}; }
-  const map = {};
+  const map: Record<string, string> = {};
   // 真机结构：template_data[] 每一项 = 一个最细组合；
   // contentE1.variants[].value 是各维规格值，headerV4.dealPrice 是到手价。
   const templates = data && data.data && data.data.template_data;
@@ -200,7 +200,7 @@ export function extractVariantPriceMap(body) {
         || normalizeSpace(header && header.price)
         || normalizeSpace(header && header.dealPrice);
       if (!values.length || !price) continue;
-      const put = (key, val) => { if (key && !map[key]) map[key] = val; };
+      const put = (key: string, val: string) => { if (key && !map[key]) map[key] = val; };
       put(values.slice().sort().join('|'), price);
       put(values.join('|'), price);
       put(shorts.slice().sort().join('|'), price);
@@ -213,23 +213,23 @@ export function extractVariantPriceMap(body) {
   }
   if (Object.keys(map).length) return map;
   // 结构变化时容忍遍历：同时含价格和规格值的节点记一条 SKU。
-  const walk = node => {
+  const walk = (node: unknown) => {
     if (!node || typeof node !== 'object') return;
     if (Array.isArray(node)) { for (const item of node) walk(item); return; }
-    let price = null;
+    let price: string | null = null;
     for (const key of PRICE_KEYS.concat(['dealPrice'])) {
       if (Object.prototype.hasOwnProperty.call(node, key)) {
-        price = findPriceDeep(node[key], 0);
+        price = findPriceDeep((node as Record<string, unknown>)[key], 0);
         if (price) break;
       }
     }
-    const values = specValuesOf(node);
+    const values = specValuesOf(node as Record<string, unknown>);
     if (price && values.length >= 1) {
       const key = values.slice().sort().join('|');
       if (!map[key]) map[key] = price;
       for (const value of values) if (!map[value]) map[value] = price;
     }
-    for (const key of Object.keys(node)) walk(node[key]);
+    for (const key of Object.keys(node)) walk((node as Record<string, unknown>)[key]);
   };
   walk(data);
   return map;
@@ -238,7 +238,7 @@ export function extractVariantPriceMap(body) {
 // 多维规格商品的「已选」文案会带上级规格名 + 当前选中的子规格值
 // （如「橙色-南瓜卫裤 73」）。千帆只需要第一维（颜色分类）的值作为
 // 规格图对应的规格名，这里用面板里真实的规格选项名把它收敛回去。
-export function resolveSkuColorName(selectedName, chipNames) {
+export function resolveSkuColorName(selectedName: unknown, chipNames: Array<unknown> | null | undefined): string {
   const name = normalizeSpace(selectedName);
   const chips = (Array.isArray(chipNames) ? chipNames : []).map(normalizeSpace).filter(Boolean);
   const hit = chips.find(chip => name && name.startsWith(chip));
@@ -246,7 +246,7 @@ export function resolveSkuColorName(selectedName, chipNames) {
 }
 
 // 页面展示价：如「¥59.9 到手价 ¥38.8」取到手价（红色），否则取第一个价格。
-export function extractDisplayedPrice(text) {
+export function extractDisplayedPrice(text: unknown): string {
   const str = String(text || '');
   const deal = str.match(/到手价\s*[¥￥]?\s*(\d+(?:\.\d{1,2})?)/);
   if (deal) return deal[1];
@@ -254,8 +254,34 @@ export function extractDisplayedPrice(text) {
   return any ? any[1] : '';
 }
 
+// goods-detail 采集侧的输入形态（字段全部可缺省，函数内逐项探测）。
+interface ListingPayloadInput {
+  title?: unknown;
+  goodsId?: unknown;
+  pageUrl?: unknown;
+  images?: { main?: unknown; detail?: unknown } | null;
+  skus?: Array<{ name?: unknown; url?: unknown; price?: unknown } | null | undefined> | null;
+  fallbackPrice?: unknown;
+  priceMap?: unknown;
+  variantBody?: unknown;
+  specs?: Array<{ name?: unknown; values?: unknown } | null | undefined> | null;
+}
+// 组装后的 payload：content/listing 按步骤消费的稳定形态。
+export interface ListingPayload {
+  title: string;
+  goodsId: string;
+  pageUrl: string;
+  images: { main: unknown[]; detail: unknown[] };
+  skus: Array<{ name: string; url: string; price: string }>;
+  fallbackPrice: string;
+  priceMap: Record<string, string>;
+  variantBody: string;
+  specs: Array<{ name: string; values: string[] }>;
+  capturedAt: number;
+}
+
 // 组装 payload。skus 形如 { name, url, price }；images 为 { main, detail } URL 数组。
-export function buildListingPayload(input) {
+export function buildListingPayload(input: ListingPayloadInput | null | undefined): ListingPayload {
   const src = input || {};
   const title = buildListingTitle(src.title);
   const rawSkus = Array.isArray(src.skus) ? src.skus : [];
@@ -277,19 +303,25 @@ export function buildListingPayload(input) {
     // 展示价兜底：SKU 采集失败时价格表仍能填上，草稿可保存（人工再核对）。
     fallbackPrice: fallback,
     // 每个最细规格组合的售价（key 为规格值拼接，见 extractVariantPriceMap）。
-    priceMap: (src.priceMap && typeof src.priceMap === 'object') ? Object.assign({}, src.priceMap) : {},
+    priceMap: ((src.priceMap && typeof src.priceMap === 'object') ? Object.assign({}, src.priceMap) : {}) as Record<string, string>,
     variantBody: String(src.variantBody || ''),
     // 规格面板里的全部维度及值；第一维（颜色）已由规格图覆盖，其余维度
     // 在千帆里是纯文字规格，需要另行勾选并填值。
     specs: (Array.isArray(src.specs) ? src.specs : []).map(group => ({
       name: normalizeSpace(group && group.name) || '',
-      values: (Array.isArray(group && group.values) ? group.values : []).map(normalizeSpace).filter(Boolean)
+      values: (Array.isArray(group && group.values) ? (group!.values as unknown[]) : []).map(normalizeSpace).filter(Boolean)
     })).filter(group => group.name && group.values.length),
     capturedAt: Date.now()
   };
 }
 
-export function isListingPayload(value) {
+// isListingPayload 的探测目标形态（字段按运行时逐项验证，全部可选）。
+interface PayloadLike {
+  images?: { main?: unknown; detail?: unknown } | null;
+  skus?: unknown;
+  title?: unknown;
+}
+export function isListingPayload(value: PayloadLike | null | undefined): boolean {
   if (!value || typeof value !== 'object') return false;
   return Array.isArray(value.images) === false
     && Boolean(value.images && Array.isArray(value.images.main) && Array.isArray(value.images.detail))
@@ -297,7 +329,7 @@ export function isListingPayload(value) {
     && typeof value.title === 'string';
 }
 
-export function nextStep(step) {
+export function nextStep(step: string): string {
   const index = LISTING_STEPS.indexOf(step);
   if (index < 0 || index >= LISTING_STEPS.length - 1) return 'done';
   return LISTING_STEPS[index + 1];
@@ -306,7 +338,7 @@ export function nextStep(step) {
 // 上传列表每行 = 文件名 + 大小 + 状态；外层容器还会包住多行和汇总文案。
 // 从元素文本里判断某个文件的终态：只认「只包含这一个批次文件名」的短文本，
 // 排除汇总/父容器；同一文件重试后会同时有旧「失败」行和新「成功」行，以成功为准。
-export function uploadFileStatus(texts, name, batchNames) {
+export function uploadFileStatus(texts: Array<unknown> | null | undefined, name: unknown, batchNames: Array<unknown> | null | undefined): string | null {
   const target = String(name || '');
   if (!target) return null;
   const names = (Array.isArray(batchNames) && batchNames.length ? batchNames : [target])

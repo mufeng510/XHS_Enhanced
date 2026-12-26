@@ -3,17 +3,19 @@
 // 按 docs/design-auto-list.md 的 7 步流程驱动图片空间与商品发布表单。
 // 所有选择器优先用文案 / data-create-field / placeholder 等稳定锚点。
 
-import { getChrome } from '../lib/env.js';
-import { fetchBytes } from '../lib/remote.js';
-import { shouldCompressListingImage, goodsCompressLimitFor, planDetailImageGroups } from '../lib/goods.js';
-import { extForImage, compressGoodsImageToLimit, stitchDetailImages, imageSize } from '../lib/goods-image.js';
+import { getChrome } from '../lib/env';
+import type { ContentRoot } from '../lib/env';
+import { fetchBytes } from '../lib/remote';
+import { shouldCompressListingImage, goodsCompressLimitFor, planDetailImageGroups } from '../lib/goods';
+import { extForImage, compressGoodsImageToLimit, stitchDetailImages, imageSize } from '../lib/goods-image';
 import {
   LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY,
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
   FOLDER_NAME_MAX,
   buildFolderName, buildTestFolderName, buildMonthFolderName, shortSpecValue, nextStep, isListingPayload, uploadFileStatus
-} from '../lib/listing.js';
+} from '../lib/listing';
+import type { ListingPayload } from '../lib/listing';
 
 const ROOT = getRootSafe();
 const PANEL_ID = 'xhs-enhanced-listing-progress';
@@ -27,49 +29,61 @@ const SKU_PREFIX = 'S规格图_';
 // 所有商品共用的第一张详情图：放在图片空间根目录「我的图片」，选图时按文件名直接选中。
 const SHARED_DETAIL_NAME = '共用详情图_01.png';
 
-let payload = null;
-let state = null;
+// 步骤状态（storage.local 里的 JSON）：step 为当前执行到的步骤键。
+interface ListingState {
+  step?: string;
+  folderName?: string;
+  monthFolderName?: string;
+  uploaded?: Record<string, boolean>;
+  updatedAt?: number;
+}
+
+// payload / state 在 run() 里读取并校验后才进入各步骤函数（STEP_RUNNERS 仅由
+// run() 在校验之后调度）；模块加载到 run() 之间恒为 null，类型上按非空使用。
+let payload: ListingPayload = null as unknown as ListingPayload;
+let state: ListingState = null as unknown as ListingState;
 // 测试期临时：每轮新建的文件夹名都带时间戳，避免历史同名文件夹里的旧图混进来。
 // 正式使用改回 false 即可恢复「同名才加时间戳」的规则。
 const TEST_UNIQUE_FOLDER = true;
-let panel = null;
+let panel: HTMLDivElement | null = null;
 let stopped = false;
 let running = false;
 
-function getRootSafe() {
+function getRootSafe(): ContentRoot {
   try { return getChrome() ? globalThis : globalThis; } catch (_) { return globalThis; }
 }
 
-function chromeApi() {
+function chromeApi(): typeof chrome | null {
   return getChrome();
 }
 
-function delay(ms) {
-  return new Promise(resolve => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
+function delay(ms: unknown): Promise<void> {
+  return new Promise<void>(resolve => setTimeout(resolve, Math.max(0, Number(ms) || 0)));
 }
 
 // 人类量级节奏：步骤之间留白，避免机器式连点。
-function pace() {
+function pace(): Promise<void> {
   return delay(350 + Math.floor(Math.random() * 400));
 }
 
-function doc() {
+function doc(): Document | null {
   return ROOT.document || (typeof document !== 'undefined' ? document : null);
 }
 
-function storageLocal() {
+function storageLocal(): chrome.storage.LocalStorageArea | null {
   const api = chromeApi();
   return api && api.storage && api.storage.local ? api.storage.local : null;
 }
 
 // 步骤进度必须跨 ark 页面刷新保留：storage.session 在扩展重载/页面刷新后
 // 偶发丢失，改用 local（每次点「一键上架」都会写入全新状态，不会串单）。
-function stateStore() {
+function stateStore(): chrome.storage.LocalStorageArea | null {
   const api = chromeApi();
   return api && api.storage && api.storage.local ? api.storage.local : null;
 }
 
-function readStore(store, key) {
+// storage 里读出来的是任意 JSON（与 JSON.parse 边界同类的约定）。
+function readStore(store: chrome.storage.LocalStorageArea | null, key: string): Promise<any> {
   return new Promise(resolve => {
     if (!store || typeof store.get !== 'function') return resolve(null);
     try { store.get(key, result => resolve(result && result[key])); }
@@ -77,25 +91,25 @@ function readStore(store, key) {
   });
 }
 
-function writeStore(store, key, value) {
-  return new Promise(resolve => {
+function writeStore(store: chrome.storage.LocalStorageArea | null, key: string, value: unknown): Promise<boolean> {
+  return new Promise<boolean>(resolve => {
     if (!store || typeof store.set !== 'function') return resolve(false);
     try { store.set({ [key]: value }, () => resolve(true)); }
     catch (_) { resolve(false); }
   });
 }
 
-async function readPayload() {
+async function readPayload(): Promise<ListingPayload | null> {
   const raw = await readStore(storageLocal(), LISTING_PAYLOAD_KEY);
   return isListingPayload(raw) ? raw : null;
 }
 
-async function readState() {
+async function readState(): Promise<ListingState> {
   const raw = await readStore(stateStore(), LISTING_STATE_KEY);
   return raw && typeof raw === 'object' ? raw : { step: 'folder' };
 }
 
-async function saveState(patch) {
+async function saveState(patch: Partial<ListingState>): Promise<void> {
   // 已点「中止上架」后不再写进度：否则正在跑的步骤会把状态重新写回去，
   // 页面跳转后下一页看到新状态又自动续跑。
   if (stopped) return;
@@ -107,39 +121,39 @@ async function saveState(patch) {
 // 商品会被误当成上次未完成的流程接管。
 const RUN_TTL_MS = 30 * 60 * 1000;
 
-async function clearRunState() {
+async function clearRunState(): Promise<void> {
   const store = stateStore();
   if (!store || typeof store.remove !== 'function') return;
   try { store.remove([LISTING_STATE_KEY, LISTING_ABORT_KEY]); } catch (_) { /* ignore */ }
 }
 
-async function checkAbort() {
+async function checkAbort(): Promise<boolean> {
   const flag = await readStore(stateStore(), LISTING_ABORT_KEY);
   if (flag && flag.stop) stopped = true;
   return stopped;
 }
 
-function setStatus(text) {
+function setStatus(text: unknown): void {
   if (!panel || !panel.isConnected) return;
   const node = panel.querySelector('[data-role="status"]');
   if (node) node.textContent = String(text || '');
 }
 
-function appendLog(text) {
+function appendLog(text: unknown): void {
   if (!panel || !panel.isConnected) return;
   const node = panel.querySelector('[data-role="log"]');
   if (!node) return;
-  const line = doc().createElement('div');
+  const line = doc()!.createElement('div');
   line.textContent = String(text || '');
   node.appendChild(line);
-  while (node.children.length > 8) node.removeChild(node.firstChild);
+  while (node.children.length > 8) node.removeChild(node.firstChild!);
   node.scrollTop = node.scrollHeight;
 }
 
-function ensurePanel() {
+function ensurePanel(): void {
   const d = doc();
   if (!d || !d.body) return;
-  panel = d.getElementById(PANEL_ID);
+  panel = d.getElementById(PANEL_ID) as HTMLDivElement | null;
   if (panel) return;
   panel = d.createElement('div');
   panel.id = PANEL_ID;
@@ -207,8 +221,8 @@ function ensurePanel() {
     minBtn.textContent = collapsed ? '＋' : '−';
     minBtn.title = collapsed ? '展开' : '缩小';
     minBtn.setAttribute('aria-label', collapsed ? '展开' : '缩小');
-    panel.style.width = collapsed ? 'auto' : '300px';
-    panel.style.maxWidth = collapsed ? '60vw' : '';
+    panel!.style.width = collapsed ? 'auto' : '300px';
+    panel!.style.maxWidth = collapsed ? '60vw' : '';
   });
   closeBtn.addEventListener('click', () => {
     // 只移除覆盖层，不中止流程；上架结束后关掉即可恢复操作。
@@ -220,27 +234,27 @@ function ensurePanel() {
 
 // ---- 通用 DOM 工具 --------------------------------------------------------
 
-function all(selector, root) {
+function all(selector: string, root?: Element | Document | null | undefined): Element[] {
   const scope = root || doc();
   if (!scope) return [];
   try { return Array.from(scope.querySelectorAll(selector)); } catch (_) { return []; }
 }
 
-function textOf(el) {
+function textOf(el: Element | null | undefined): string {
   return el ? String(el.textContent || '').replace(/\s+/g, ' ').trim() : '';
 }
 
-function findByText(selector, text, root, exact = true) {
+function findByText(selector: string, text: string, root?: Element | Document | null | undefined, exact = true): Element | null {
   return all(selector, root).find(el => {
     const t = textOf(el);
     return exact ? t === text : t.includes(text);
   }) || null;
 }
 
-function clickElement(el) {
+function clickElement(el: Element | null | undefined): boolean {
   if (!el) return false;
   try {
-    if (typeof el.click === 'function') { el.click(); return true; }
+    if (typeof (el as HTMLElement).click === 'function') { (el as HTMLElement).click(); return true; }
     else el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     return true;
   } catch (_) { return false; }
@@ -248,10 +262,10 @@ function clickElement(el) {
 
 // 千帆部分控件只认可信鼠标事件：进入图片文件夹、搜索下拉的 .d-checkbox-main。
 // 交后台用 chrome.debugger 的 Input.dispatchMouseEvent 点，失败再退回普通 click。
-async function sendTrustedInput(els, hover, scroll = true) {
-  const list = Array.isArray(els) ? els.filter(Boolean) : [els].filter(Boolean);
+async function sendTrustedInput(els: Element | Element[] | null | undefined, hover: unknown, scroll = true): Promise<boolean> {
+  const list = (Array.isArray(els) ? els.filter(Boolean) : [els].filter(Boolean)) as Element[];
   if (!list.length) return false;
-  const points = [];
+  const points: Array<{ x: number; y: number; hover: boolean }> = [];
   for (const el of list) {
     if (scroll) {
       try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (_) { /* ignore */ }
@@ -274,21 +288,21 @@ async function sendTrustedInput(els, hover, scroll = true) {
     if (!res || !res.ok) appendLog('可信输入不可用：' + ((res && res.error) || '未知'));
     return Boolean(res && res.ok);
   } catch (error) {
-    appendLog('可信输入不可用：' + (error && error.message ? error.message : '未知'));
+    appendLog('可信输入不可用：' + (error && (error as { message?: unknown }).message ? (error as { message?: unknown }).message : '未知'));
     return false;
   }
 }
 
-function trustedClicks(els, scroll = true) {
+function trustedClicks(els: Element | Element[] | null | undefined, scroll = true): Promise<boolean> {
   return sendTrustedInput(els, false, scroll);
 }
 
-function trustedHover(els) {
+function trustedHover(els: Element | Element[] | null | undefined): Promise<boolean> {
   return sendTrustedInput(els, true);
 }
 
 // 仅用于详情图「上传图片」入口：该 span 需要完整鼠标序列，.click() 不生效。
-function clickWithMouseEvents(el) {
+function clickWithMouseEvents(el: Element | null | undefined): boolean {
   if (!el) return false;
   try {
     for (const type of ['mousedown', 'mouseup', 'click']) {
@@ -298,20 +312,20 @@ function clickWithMouseEvents(el) {
   } catch (_) { return false; }
 }
 
-function clickText(selector, text, root, exact = true) {
+function clickText(selector: string, text: string, root: Element | Document | null | undefined, exact = true): boolean {
   return clickElement(findByText(selector, text, root, exact));
 }
 
-async function clickTextWhenReady(selector, text, timeout = 60000, root = null, exact = true) {
+async function clickTextWhenReady(selector: string, text: string, timeout = 60000, root: Element | Document | null = null, exact = true): Promise<Element> {
   const el = await waitFor(() => findByText(selector, text, root, exact), timeout);
   if (!el) throw new Error('找不到控件：' + text);
   clickElement(el);
   return el;
 }
 
-function waitFor(check, timeout = 60000, interval = 150) {
+function waitFor<T>(check: () => T | null | undefined | false, timeout = 60000, interval = 150): Promise<T | null> {
   const deadline = Date.now() + timeout;
-  return new Promise(resolve => {
+  return new Promise<T | null>(resolve => {
     const tick = () => {
       let value;
       try { value = check(); } catch (_) { value = null; }
@@ -323,12 +337,12 @@ function waitFor(check, timeout = 60000, interval = 150) {
   });
 }
 
-function isVisible(el) {
+function isVisible(el: Element | null | undefined): boolean {
   // 抽屉是 position:fixed，offsetParent 恒为 null，不能用它判断可见性。
-  try { return el.getClientRects().length > 0; } catch (_) { return false; }
+  try { return el!.getClientRects().length > 0; } catch (_) { return false; }
 }
 
-function currentDialog() {
+function currentDialog(): Element | null {
   // 图片空间用 [role=dialog]，而商品发布页的选图/规格图匹配是 d-drawer。
   // 优先真 dialog，找不到再用可见 drawer，保证两种页面都能拿到容器。
   return all('[role="dialog"]').find(isVisible)
@@ -338,7 +352,7 @@ function currentDialog() {
 
 // 选图抽屉内可能还有内层 [role=dialog]（预览层等），不包含文件夹树。
 // 统一返回真正包含文件夹树的容器，避免把点击/查找落在错误的容器里。
-function pickerRoot() {
+function pickerRoot(): Element | null {
   const candidates = [
     ...all('[role="dialog"]').filter(isVisible),
     ...all('.d-drawer').filter(isVisible)
@@ -346,12 +360,12 @@ function pickerRoot() {
   return candidates.find(el => el.querySelector('.d-virtual-tree')) || candidates[0] || null;
 }
 
-function pickOption(selectEl, label) {
+function pickOption(selectEl: Element | null | undefined, label: string): Promise<boolean> {
   if (!selectEl) return Promise.resolve(false);
   return (async () => {
     if (!await trustedClicks([selectEl])) clickElement(selectEl);
     // 可搜索下拉里若残留了之前误填的文案，会把候选过滤成「暂无数据」。
-    const filterInput = all('input[type="text"]', selectEl)[0];
+    const filterInput = all('input[type="text"]', selectEl)[0] as HTMLInputElement | undefined;
     if (filterInput && filterInput.value) {
       setInputValue(filterInput, '');
       await delay(250);
@@ -378,7 +392,7 @@ function pickOption(selectEl, label) {
   })();
 }
 
-function setInputValue(input, value) {
+function setInputValue(input: HTMLInputElement | null | undefined, value: unknown): boolean {
   if (!input) return false;
   try {
     // 真机：d-input-number 这类组件必须先 focus，写完再 blur 才会把值提交给
@@ -399,13 +413,13 @@ function setInputValue(input, value) {
   }
 }
 
-function pad2(n) {
+function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
 // 与下载功能共用同一条管线：高清 PNG 原样保留；超过分区上限（主图/SKU 3MB、
 // 详情图 5MB）才重编码（PNG 源优先无损 PNG，其次高质量 JPEG 阶梯）。
-async function limitImageBytes(bytes, section) {
+async function limitImageBytes(bytes: Uint8Array, section: string): Promise<UploadLimitResult | null> {
   if (!shouldCompressListingImage(section, bytes.length, true)) return null;
   const limit = goodsCompressLimitFor(section);
   const blob = await compressGoodsImageToLimit(bytes, ROOT, limit);
@@ -416,7 +430,22 @@ async function limitImageBytes(bytes, section) {
   return { bytes: compressed, ext: 'jpg', type: 'image/jpeg' };
 }
 
-async function normalizeForUpload(bytes, contentType, url, section) {
+// limitImageBytes / normalizeForUpload 的产出：交给上传组件的内存文件形态。
+interface UploadLimitResult {
+  bytes: Uint8Array;
+  ext: string;
+  type: string;
+}
+
+// 上传条目：fetchFile 抓回的单张图片（name 在 uploadGroup 里统一补上）。
+interface UploadItem extends UploadLimitResult {
+  name?: string;
+  section?: string;
+  width?: number;
+  height?: number;
+}
+
+async function normalizeForUpload(bytes: Uint8Array, contentType: unknown, url: string, section: string): Promise<UploadLimitResult | null> {
   const limited = await limitImageBytes(bytes, section);
   if (limited) return limited;
   const ext = extForImage(bytes, contentType, url, 'png', ROOT);
@@ -425,11 +454,11 @@ async function normalizeForUpload(bytes, contentType, url, section) {
   return { bytes, ext, type };
 }
 
-function bytesToBase64(bytes) {
+function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
   const chunk = 8192;
   for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk) as unknown as number[]);
   }
   return btoa(binary);
 }
@@ -437,7 +466,7 @@ function bytesToBase64(bytes) {
 // 文件必须在页面世界创建：isolated world 造的 File 赋给页面的 input.files 后
 // 上传组件静默失败；ark 的 CSP 又禁止内联 script。交给后台用
 // chrome.scripting.executeScript(world:'MAIN') 注入。
-async function setFilesInPageWorld(items) {
+async function setFilesInPageWorld(items: unknown[]): Promise<boolean> {
   const api = chromeApi();
   if (!api || !api.runtime || typeof api.runtime.sendMessage !== 'function') return false;
   try {
@@ -446,7 +475,7 @@ async function setFilesInPageWorld(items) {
   } catch (_) { return false; }
 }
 
-async function fetchFile(url, section) {
+async function fetchFile(url: string, section: string): Promise<UploadItem | null> {
   const res = await fetchBytes(url, { timeout: 30000 });
   if (!res || !res.ok || !res.bytes || !res.bytes.length) return null;
   const normalized = await normalizeForUpload(res.bytes, res.contentType, url, section);
@@ -466,8 +495,8 @@ const UPLOAD_MAX_ATTEMPTS = 3;
 
 // 上传列表里每行是「文件名 + 大小 + 状态」，外层容器还会包住多行和汇总文案。
 // 先只收集足够短、带状态词的文本；判断某个文件时再排除同时含多个文件名的父容器。
-function uploadRowTexts(dialog) {
-  const rows = [];
+function uploadRowTexts(dialog: Element | null | undefined): string[] {
+  const rows: string[] = [];
   for (const el of all('*', dialog)) {
     const text = textOf(el);
     if (!text || text.length > 400) continue;
@@ -478,9 +507,9 @@ function uploadRowTexts(dialog) {
 }
 
 // 同一个文件重试后会同时存在旧的「失败」行和新的「成功」行：有成功即成功。
-async function waitForUploadOutcome(batch, label) {
+async function waitForUploadOutcome(batch: UploadItem[], label: string): Promise<{ failed: UploadItem[] }> {
   const names = batch.map(item => item.name);
-  const outcome = await waitFor(() => {
+  const outcome = await waitFor((): { failed: UploadItem[] } | null => {
     const dialog = currentDialog();
     if (!dialog) return null;
     const rows = uploadRowTexts(dialog);
@@ -492,7 +521,7 @@ async function waitForUploadOutcome(batch, label) {
   return outcome;
 }
 
-async function injectFiles(batch) {
+async function injectFiles(batch: UploadItem[]): Promise<void> {
   const items = batch.map(item => ({
     b64: bytesToBase64(item.bytes), name: item.name, type: item.type
   }));
@@ -500,14 +529,14 @@ async function injectFiles(batch) {
 }
 
 // 打开上传窗口；重开前先点回目标文件夹，避免上传落到根目录。
-async function openUploadDialog(folderName) {
+async function openUploadDialog(folderName: string): Promise<void> {
   if (folderName) await enterSpaceFolder(folderPath(folderName));
   await clickTextWhenReady('button', '上传本地图片', 60000);
   const dialog = await waitFor(() => currentDialog(), 30000);
   if (!dialog) throw new Error('上传窗口未出现');
 }
 // 上一批结束后继续往同一个窗口塞文件；窗口若被「上传完成自动关闭」关掉就重开。
-async function continueUploadDialog(folderName) {
+async function continueUploadDialog(folderName: string): Promise<void> {
   const dialog = currentDialog();
   if (!dialog) return openUploadDialog(folderName);
   const more = await waitFor(() => findByText('button', '继续添加图片', dialog), 30000);
@@ -518,13 +547,13 @@ async function continueUploadDialog(folderName) {
 
 // 失败重试用全新的上传窗口：旧的失败行会留在列表里，干扰「这一张到底成没成」
 // 的判断。关掉再点回文件夹、重新打开即可。
-async function reopenUploadDialog(folderName) {
+async function reopenUploadDialog(folderName: string): Promise<void> {
   closeUploadDialog();
   await delay(800);
   await openUploadDialog(folderName);
 }
 
-async function uploadFilesToSite(files, label, folderName) {
+async function uploadFilesToSite(files: UploadItem[], label: string, folderName: string): Promise<number> {
   let offset = 0;
   let first = true;
   while (offset < files.length) {
@@ -551,7 +580,7 @@ async function uploadFilesToSite(files, label, folderName) {
   return files.length;
 }
 
-function closeUploadDialog() {
+function closeUploadDialog(): void {
   const dialog = currentDialog();
   if (dialog) clickText('button', '关闭', dialog);
 }
@@ -559,8 +588,8 @@ function closeUploadDialog() {
 // ---- 图片空间：建文件夹 + 上传 -------------------------------------------
 
 // 侧栏 li 与列表表格都可能包含文件夹名；两处都看，避免漏判导致重名报错。
-function folderNames() {
-  const names = new Set();
+function folderNames(): string[] {
+  const names = new Set<string>();
   for (const li of all('li')) {
     const text = ownText(li);
     if (text) names.add(text);
@@ -576,10 +605,10 @@ function folderNames() {
 }
 
 // 树形文件夹列表里父节点的 textContent 会包含子文件夹名，只看自身文本。
-function ownText(el) {
+function ownText(el: Element | null | undefined): string {
   if (!el) return '';
   try {
-    const clone = el.cloneNode(true);
+    const clone = el.cloneNode(true) as Element;
     for (const child of clone.querySelectorAll('ul, li')) child.remove();
     return textOf(clone);
   } catch (_) {
@@ -588,10 +617,10 @@ function ownText(el) {
 }
 
 // 虚拟列表里未使用的回收行会被停在 -9999px：没有真实坐标，不算渲染出来的行。
-function isRendered(el) {
+function isRendered(el: Element | null | undefined): boolean {
   if (!isVisible(el)) return false;
   try {
-    const rect = el.getBoundingClientRect();
+    const rect = el!.getBoundingClientRect();
     const viewport = (ROOT && ROOT.innerHeight) || 800;
     return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.top < viewport;
   } catch (_) {
@@ -602,9 +631,9 @@ function isRendered(el) {
 // 按名字找文件夹节点：图片空间侧栏是 li；选图抽屉是虚拟树节点，有子文件夹
 // 的父节点不带 -leaf，标题在 .d-virtual-tree-node-title。优先真正渲染的行，
 // 避免拿到隐藏树/停在 -9999px 的回收行里的同名节点。
-function folderNode(name, root) {
+function folderNode(name: string, root?: Element | Document | null): Element | null {
   const scope = root || doc();
-  const hit = el => textOf(el) === name || ownText(el) === name;
+  const hit = (el: Element) => textOf(el) === name || ownText(el) === name;
   const matches = [
     ...all('.d-virtual-tree-node-title', scope),
     ...all('.d-virtual-tree-node-leaf', scope),
@@ -627,20 +656,20 @@ function folderNode(name, root) {
 }
 
 // 当前文件夹树里真正选中的节点文本（可能同时存在隐藏树，只看渲染出来的）。
-function selectedFolderTexts(dialog) {
+function selectedFolderTexts(dialog: Element | null | undefined): string[] {
   const d = pickerRoot() || dialog;
   if (!d) return [];
   return all('.d-virtual-tree-node-selected', d).filter(isRendered).map(textOf);
 }
 
 // 目标文件夹路径：YYYY-MM/商品名。旧状态里没有月份时退回单层。
-function folderPath(folderName) {
+function folderPath(folderName: string): string[] {
   const month = state && state.monthFolderName;
   return month ? [month, folderName] : [folderName];
 }
 
 // 逐层点进图片空间侧栏的文件夹（点击即进入该目录）。
-async function enterSpaceFolder(names) {
+async function enterSpaceFolder(names: string[]): Promise<void> {
   for (const name of names) {
     const folder = await waitFor(() => folderNode(name), 60000);
     if (!folder) throw new Error('找不到文件夹：' + name);
@@ -649,14 +678,14 @@ async function enterSpaceFolder(names) {
   }
 }
 
-function hasDuplicateFolderError() {
+function hasDuplicateFolderError(): boolean {
   const dialog = currentDialog();
   const text = dialog ? textOf(dialog) : '';
   return /已存在|重复|同名|创建失败/.test(text);
 }
 
 // 确保顶层月份文件夹存在并进入：已存在就直接选中，不存在才新建。
-async function ensureMonthFolder(name) {
+async function ensureMonthFolder(name: string): Promise<void> {
   const existing = await waitFor(() => folderNode(name), 30000);
   if (existing) {
     clickElement(existing);
@@ -664,7 +693,7 @@ async function ensureMonthFolder(name) {
     return;
   }
   await clickTextWhenReady('button', '新建文件夹');
-  const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 30000);
+  const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0] as HTMLInputElement | undefined, 30000);
   if (!input) throw new Error('新建文件夹弹窗未出现');
   setInputValue(input, name);
   await pace();
@@ -677,7 +706,7 @@ async function ensureMonthFolder(name) {
   await pace();
 }
 
-async function stepFolder() {
+async function stepFolder(): Promise<string> {
   setStatus('正在创建图片文件夹…');
   paddle();
   // payload.title 已经按「·」截断过，这里不能再截一次。
@@ -688,10 +717,10 @@ async function stepFolder() {
   let folderName = TEST_UNIQUE_FOLDER
     ? buildTestFolderName(baseTitle, new Date())
     : buildFolderName(baseTitle, folderNames().includes(baseTitle), new Date());
-  let created = false;
+  let created: boolean | null = false;
   for (let attempt = 0; attempt < 2 && !created; attempt += 1) {
     await clickTextWhenReady('button', '新建文件夹');
-    const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0], 30000);
+    const input = await waitFor(() => all('input[placeholder="请输入文件夹名"]')[0] as HTMLInputElement | undefined, 30000);
     if (!input) throw new Error('新建文件夹弹窗未出现');
     setInputValue(input, folderName);
     await pace();
@@ -715,15 +744,15 @@ async function stepFolder() {
   return 'upload';
 }
 
-async function uploadGroup(folderName, urls, prefix, label) {
+async function uploadGroup(folderName: string, urls: unknown[], prefix: string, label: string): Promise<number> {
   if (!urls || !urls.length) return 0;
   setStatus('正在上传' + label + '…');
   const section = prefix === SKU_PREFIX ? 'sku' : prefix === DETAIL_PREFIX ? 'detail' : 'main';
   await enterSpaceFolder(folderPath(folderName));
   await clickTextWhenReady('button', '上传本地图片');
-  const fetched = [];
+  const fetched: UploadItem[] = [];
   for (let i = 0; i < urls.length; i += 1) {
-    const file = await fetchFile(urls[i], section);
+    const file = await fetchFile(urls[i] as string, section);
     if (file) fetched.push(file);
     if ((i + 1) % 5 === 0) await pace();
   }
@@ -766,11 +795,11 @@ async function uploadGroup(folderName, urls, prefix, label) {
   return files.length;
 }
 
-async function stepUpload() {
+async function stepUpload(): Promise<string> {
   const folderName = state.folderName || buildFolderName(payload.title, false, new Date());
   // ark 页面长时间上传后可能自行刷新；按组记录进度，刷新后从下一组继续。
   // 注意每完成一组都要把最新快照写回，否则后面的组会把前面的标志覆盖掉。
-  let uploaded = state.uploaded && typeof state.uploaded === 'object' ? Object.assign({}, state.uploaded) : {};
+  let uploaded: Record<string, boolean> = state.uploaded && typeof state.uploaded === 'object' ? Object.assign({}, state.uploaded) : {};
   setStatus('正在把图片存入文件夹…');
   if (!uploaded.main) {
     await uploadGroup(folderName, payload.images.main, MAIN_PREFIX, '主图');
@@ -797,12 +826,12 @@ async function stepUpload() {
 
 // ---- 商品发布：选图 / 表单 ------------------------------------------------
 
-function openImagePicker(triggerText, root) {
+function openImagePicker(triggerText: string, root?: Element | Document | null): Promise<Element> {
   return clickTextWhenReady('span', triggerText, 60000, root, true);
 }
 
 // 虚拟树只渲染可视窗口内的行；目标在窗口外时逐屏滚动再找。
-async function scrollTreeToNode(name, scope, anchor) {
+async function scrollTreeToNode(name: string, scope: Element | null, anchor: Element | null): Promise<Element | null> {
   const scroller = (anchor && anchor.closest && anchor.closest('.vue-recycle-scroller'))
     || (scope && scope.querySelector ? scope.querySelector('.vue-recycle-scroller') : null);
   if (!scroller) return null;
@@ -819,7 +848,7 @@ async function scrollTreeToNode(name, scope, anchor) {
   return folderNode(name, scope);
 }
 
-async function selectFolderInPicker(folderName) {
+async function selectFolderInPicker(folderName: string): Promise<Element> {
   const dialog = await waitFor(() => pickerRoot(), 60000);
   if (!dialog) throw new Error('图片选择抽屉未出现');
   // 根节点可能被折叠（上一次点它的标题会把整棵树折叠），此时子文件夹只是
@@ -832,7 +861,7 @@ async function selectFolderInPicker(folderName) {
     await delay(800);
   }
   // 逐层进入：YYYY-MM → 商品文件夹。
-  let anchor = null;
+  let anchor: Element | null = null;
   const path = folderPath(folderName);
   for (let index = 0; index < path.length; index += 1) {
     const name = path[index];
@@ -866,7 +895,7 @@ async function selectFolderInPicker(folderName) {
   return dialog;
 }
 
-async function selectImagesByPrefix(prefix, count, dialog) {
+async function selectImagesByPrefix(prefix: string, count: number, dialog: Element | null): Promise<number> {
   // 进入文件夹后抽屉 DOM 会被重渲染，传进来的 dialog 节点可能已失效，
   // 且新文件夹里的图片卡片是异步加载的；等卡片真正出现再选，否则会
   // 以 0 张确认，规格图匹配抽屉就不会弹出。
@@ -882,9 +911,9 @@ async function selectImagesByPrefix(prefix, count, dialog) {
   // 反复上架会在图片空间留下重名文件（多个 _01/_02…）。按序号去重，
   // 每个序号只取第一个（抽屉默认按上传时间降序，即最新那张），否则会
   // 选中三张 _01，导致不同规格拿到同一张图。
-  const byOrdinal = new Map();
+  const byOrdinal = new Map<string, Element>();
   for (const card of cards) {
-    const alt = String(card.querySelector('img.card-image').getAttribute('alt') || '');
+    const alt = String(card.querySelector('img.card-image')!.getAttribute('alt') || '');
     const match = alt.match(/_(\d+)\./);
     const ordinal = match ? match[1] : null;
     if (ordinal && !byOrdinal.has(ordinal)) byOrdinal.set(ordinal, card);
@@ -892,7 +921,7 @@ async function selectImagesByPrefix(prefix, count, dialog) {
   const chosenAlts = Array.from(byOrdinal.entries())
     .sort((a, b) => a[0].localeCompare(b[0]))
     .slice(0, Math.max(0, count))
-    .map(entry => String(entry[1].querySelector('img.card-image').getAttribute('alt') || ''));
+    .map(entry => String(entry[1].querySelector('img.card-image')!.getAttribute('alt') || ''));
   // 每点一张都重新按 alt 取卡片并算坐标：批量一次传入时，选中会改变网格布局，
   // 后面的坐标就偏了，实测 17 张只选中 7 张。
   for (const alt of chosenAlts) {
@@ -907,7 +936,7 @@ async function selectImagesByPrefix(prefix, count, dialog) {
   return chosenAlts.length;
 }
 
-async function confirmPicker(dialog) {
+async function confirmPicker(dialog: Element | null): Promise<void> {
   const confirm = await waitFor(() => {
     const d = pickerRoot() || dialog;
     return findByText('button', '确认', d);
@@ -916,20 +945,20 @@ async function confirmPicker(dialog) {
   clickElement(confirm);
 }
 
-async function stepCreate() {
+async function stepCreate(): Promise<string> {
   setStatus('正在上传商品主图…');
   await openImagePicker('上传图片');
-  const dialog = await selectFolderInPicker(state.folderName);
+  const dialog = await selectFolderInPicker(state.folderName!);
   const selected = await selectImagesByPrefix(MAIN_PREFIX, payload.images.main.length, dialog);
   if (!selected) throw new Error('没有选中任何主图');
   await confirmPicker(dialog);
   await pace();
-  const titleInput = await waitFor(() => all('input[placeholder^="系统已自动在商品标题前拼接"]')[0], 60000);
+  const titleInput = await waitFor(() => all('input[placeholder^="系统已自动在商品标题前拼接"]')[0] as HTMLInputElement | undefined, 60000);
   if (!titleInput) throw new Error('找不到商品标题输入框');
   // 真机：必须先 focus → 触发 input/change → 再 blur，类目才会自动识别；
   // 直接对未聚焦的 input 调 blur() 不派发事件。页面偶发漏掉首次事件，
   // 所以每隔 25s 重放一次触发序列，最多 5 轮，以稳定优先。
-  let classified = false;
+  let classified: boolean | null = false;
   for (let attempt = 0; attempt < 5 && !classified; attempt += 1) {
     if (attempt) appendLog('重新触发明细类目识别（' + attempt + '）');
     try { titleInput.focus(); } catch (_) { /* ignore */ }
@@ -938,7 +967,7 @@ async function stepCreate() {
     await pace();
     try { titleInput.blur(); } catch (_) { /* ignore */ }
     // 类目是页面自动识别出来的，不要去点类目区域（会把焦点带到搜索框）。
-    classified = await waitFor(() => textOf(doc().body).includes('已选类目'), 25000, 400);
+    classified = await waitFor(() => textOf(doc()!.body).includes('已选类目'), 25000, 400);
   }
   if (!classified) throw new Error('商品类目未自动生成');
   await pace();
@@ -948,21 +977,21 @@ async function stepCreate() {
   return 'detail';
 }
 
-function findRemoveControl(field) {
+function findRemoveControl(field: Element): Element | null {
   // 已知结构：hover 后 body 下渲染 .trigger-opera__item（文案「删除」）。
   const items = all('.trigger-opera__item').filter(isVisible);
   const hit = items.find(el => textOf(el) === '删除')
     || items.find(el => textOf(el).includes('删除'));
   if (hit) return hit;
   // 兜底：任意可见且文案/aria 含「删除/移除/delete」的轻量控件，排除我们面板。
-  return all('button, [role="button"], li, span', doc().body)
+  return all('button, [role="button"], li, span', doc()!.body)
     .filter(el => isVisible(el) && !el.closest('#' + PANEL_ID))
     .find(el => el.children.length <= 1 && (
       textOf(el) === '删除' || textOf(el) === '移除'
       || /删除|移除|delete/i.test(el.getAttribute('aria-label') || ''))) || null;
 }
 
-async function deleteAllDetailImages() {
+async function deleteAllDetailImages(): Promise<void> {
   let field = await waitFor(() => all('[data-create-field="详情页图片"]')[0], 60000);
   if (!field) throw new Error('找不到详情页图片区域');
   // 进入第二步后页面才异步填入默认详情图；真机发现这些图会长时间处于
@@ -1017,7 +1046,7 @@ async function deleteAllDetailImages() {
 
 // 打开详情图选图抽屉；每张已有图也带 .upload-trigger，真正的新增入口是文案
 // 「上传图片」的那个。外层 div 只认可信鼠标事件，需点它内部那个文本 span。
-async function openDetailPicker() {
+async function openDetailPicker(): Promise<Element> {
   const field = all('[data-create-field="详情页图片"]')[0];
   if (!field) throw new Error('找不到详情页图片区域');
   const triggers = all('.upload-trigger', field);
@@ -1035,7 +1064,7 @@ async function openDetailPicker() {
   return dialog;
 }
 
-function findCardByName(dialog, name) {
+function findCardByName(dialog: Element | null, name: string): Element | null {
   const scopes = [pickerRoot(), dialog].filter(Boolean);
   for (const d of scopes) {
     const card = all('.material-image-card', d).find(el => {
@@ -1050,20 +1079,20 @@ function findCardByName(dialog, name) {
 // 共用详情图：直接从图片空间根目录选中用户上传的那一张，不复制进商品文件夹。
 // 抽屉会记住上次选中的文件夹，所以先把根节点「我的图片」点回来；每轮都重试
 // 到真正看到图片卡片为止（抽屉/列表都是异步渲染的）。
-async function addSharedDetailImage() {
+async function addSharedDetailImage(): Promise<boolean> {
   setStatus('正在添加共用详情图…');
   const dialog = await openDetailPicker();
   const atRoot = () => selectedFolderTexts(dialog).some(text => text.includes('我的图片'));
   const selectedText = () => selectedFolderTexts(dialog).join(' / ').slice(0, 60);
-  let card = null;
-  let rootY = null;
+  let card: Element | null = null;
+  let rootY: number | null = null;
   for (let attempt = 0; attempt < 6 && !card; attempt += 1) {
     card = findCardByName(dialog, SHARED_DETAIL_NAME);
     if (card) break;
     if (!atRoot()) {
       // 点根节点标题会返回根目录（同时折叠树，下一步会重新展开）。若有 tooltip
       // 盖在标题上会吃掉点击，先让 tooltip 不接收指针事件（纯装饰层）。
-      for (const tip of all('.d-popover-tooltip')) {
+      for (const tip of all('.d-popover-tooltip') as HTMLElement[]) {
         try { tip.style.pointerEvents = 'none'; } catch (_) { /* ignore */ }
       }
       const rootNode = folderNode('我的图片', dialog);
@@ -1089,14 +1118,14 @@ async function addSharedDetailImage() {
   return true;
 }
 
-async function stepDetail() {
+async function stepDetail(): Promise<string> {
   setStatus('正在清理默认详情图…');
   await deleteAllDetailImages();
   await addSharedDetailImage();
   if (payload.images.detail.length) {
     setStatus('正在上传详情图…');
     await openDetailPicker();
-    const dialog = await selectFolderInPicker(state.folderName);
+    const dialog = await selectFolderInPicker(state.folderName!);
     const selected = await selectImagesByPrefix(DETAIL_PREFIX, payload.images.detail.length, dialog);
     if (!selected) throw new Error('没有选中任何详情图');
     await confirmPicker(dialog);
@@ -1105,14 +1134,14 @@ async function stepDetail() {
   return 'specs';
 }
 
-async function stepSpecs() {
+async function stepSpecs(): Promise<string> {
   setStatus('正在设置 SKU 规格图…');
   if (!payload.skus || !payload.skus.length) {
     await saveState({ step: 'pricing' });
     return 'pricing';
   }
   await clickTextWhenReady('span', '批量设置规格图', 60000);
-  const dialog = await selectFolderInPicker(state.folderName);
+  const dialog = await selectFolderInPicker(state.folderName!);
   const selected = await selectImagesByPrefix(SKU_PREFIX, payload.skus.length, dialog);
   if (!selected) throw new Error('没有选中任何 SKU 图');
   await confirmPicker(dialog);
@@ -1121,7 +1150,7 @@ async function stepSpecs() {
   const match = await waitFor(() => all('[role="dialog"], .d-drawer')
     .find(d => isVisible(d) && textOf(d).includes('规格图匹配')) || null, 60000);
   if (!match) throw new Error('规格图匹配弹窗未出现');
-  const inputs = all('input[placeholder^="请输入规格值"]', match);
+  const inputs = all('input[placeholder^="请输入规格值"]', match) as HTMLInputElement[];
   for (let i = 0; i < inputs.length && i < payload.skus.length; i += 1) {
     setInputValue(inputs[i], payload.skus[i].name);
     await delay(80);
@@ -1136,7 +1165,7 @@ async function stepSpecs() {
 // 第一维（颜色分类）由规格图生成；其余维度（如 尺码(spv)）在千帆里是
 // 纯文字规格：真机是「添加规格类型」旁边的一组复选框，勾上后下面出现该组，
 // 再逐值填入「请选择或输入自定义规格值」。
-async function addExtraSpecGroups() {
+async function addExtraSpecGroups(): Promise<void> {
   const groups = (payload.specs || []).filter(g => !/颜色分类|颜色/.test(g.name));
   if (!groups.length) return;
   const fields = all('[data-create-field="商品规格"]');
@@ -1156,7 +1185,7 @@ async function addExtraSpecGroups() {
     if (!checked()) {
       // 真机这一组复选框的可点区域是 .d-checkbox-main-label；不同构建下
       // 可信点击落点可能偏，依次尝试容器、模拟器、文本 span，每个都验证状态。
-      const candidates = [box, box && box.querySelector('.d-checkbox-simulator'), label].filter(Boolean);
+      const candidates = [box, box && box.querySelector('.d-checkbox-simulator'), label].filter(Boolean) as Element[];
       for (const target of candidates) {
         if (!await trustedClicks([target])) clickWithMouseEvents(target);
         await delay(600);
@@ -1182,7 +1211,7 @@ async function addExtraSpecGroups() {
     }
     for (const value of group.values) {
       const inputs = all('input[placeholder^="请选择或输入自定义规格值"]', root);
-      const input = inputs[inputs.length - 1];
+      const input = inputs[inputs.length - 1] as HTMLInputElement | undefined;
       if (!input) break;
       input.focus();
       setInputValue(input, value);
@@ -1193,12 +1222,12 @@ async function addExtraSpecGroups() {
   }
 }
 
-function columnIndex(headers, keyword) {
+function columnIndex(headers: string[], keyword: string): number {
   return headers.findIndex(h => h.includes(keyword));
 }
 
 // 填价格与库存。抽成独立函数，保存草稿前再调一次，防止页面重渲染把值冲掉。
-async function fillPriceTable() {
+async function fillPriceTable(): Promise<void> {
   const priceField = await waitFor(() => all('[data-create-field="价格及库存"]')[0], 60000);
   if (!priceField) throw new Error('找不到价格及库存区域');
   // 价格区有两个 table：吸顶表头（有 th、tbody 0 行）和真实数据行（无 th）。
@@ -1208,7 +1237,7 @@ async function fillPriceTable() {
   // 颜色分类列用 rowspan=N，后续行少一个 td，固定下标会错位（售价写进库存、
   // 库存写进市场价）。用每行的 fixed-left 单元格数量定位：其后第一格是售价、
   // 第二格是库存、第三格是市场价。
-  const colFor = row => {
+  const colFor = (row: Element) => {
     const cells = all('td', row);
     const fixed = cells.filter(c => /d-table__cell--fixed-left/.test(String(c.className || ''))).length;
     return { cells, price: fixed, stock: fixed + 1, market: fixed + 2 };
@@ -1216,7 +1245,7 @@ async function fillPriceTable() {
   // 多维规格时「价格及库存」由千帆按组合自动生成全部行，而 payload 只有
   // 颜色层规格图；售价统一用对标商品展示价，库存 9999，不受 skus.length 限制。
   const commonPrice = (payload.skus[0] && payload.skus[0].price) || payload.fallbackPrice || '';
-  const priceMap = payload.priceMap || {};
+  const priceMap: Record<string, string> = payload.priceMap || {};
   // 固定列里既可能是「颜色/尺码/行号」也可能是「颜色/行号/尺码」，
   // 不能靠第一个数字当尺码；用采集到的规格值集合精确匹配。
   const sizeValues = new Set();
@@ -1240,9 +1269,9 @@ async function fillPriceTable() {
     }
     return '';
   })();
-  const specsOf = (row, index) => {
-    const lines = [];
-    for (const cell of all('td', row)) {
+  const specsOf = (row: Element, index: number) => {
+    const lines: string[] = [];
+    for (const cell of all('td', row) as HTMLElement[]) {
       const raw = typeof cell.innerText === 'string' ? cell.innerText : String(cell.textContent || '');
       for (const part of raw.split('\n')) {
         const t = part.trim();
@@ -1262,7 +1291,7 @@ async function fillPriceTable() {
   for (let pass = 0; pass < 3; pass += 1) {
     // 价格表是虚拟滚动的，只有可视行在 DOM 里；每轮滚动到不同位置，
     // 让未渲染的行（如第一行 橙色-73）出现后再填。
-    let holder = (all('table', priceField).find(t => all('tbody tr', t).length) || headerTable).parentElement;
+    let holder: Element | null = (all('table', priceField).find(t => all('tbody tr', t).length) || headerTable).parentElement;
     while (holder && holder !== priceField && !(holder.scrollHeight > holder.clientHeight + 20)) {
       holder = holder.parentElement;
     }
@@ -1288,23 +1317,23 @@ async function fillPriceTable() {
         if (key && priceMap[key]) { value = priceMap[key]; break; }
       }
       if (!value) value = commonPrice || (payload.skus[i] && payload.skus[i].price) || '';
-      if (cells[price]) setInputValue(all('input', cells[price])[0], value);
-      if (cells[stock]) setInputValue(all('input', cells[stock])[0], DEFAULT_INVENTORY);
+      if (cells[price]) setInputValue(all('input', cells[price])[0] as HTMLInputElement | undefined, value);
+      if (cells[stock]) setInputValue(all('input', cells[stock])[0] as HTMLInputElement | undefined, DEFAULT_INVENTORY);
       // 清掉之前因列错位写进市场价的库存数字。
-      if (cells[market]) setInputValue(all('input', cells[market])[0], '');
+      if (cells[market]) setInputValue(all('input', cells[market])[0] as HTMLInputElement | undefined, '');
     }
     await delay(400);
     const filled = rows.every(row => {
       const { cells, price, stock } = colFor(row);
-      const p = cells[price] ? all('input', cells[price])[0] : null;
-      const s = cells[stock] ? all('input', cells[stock])[0] : null;
+      const p = cells[price] ? all('input', cells[price])[0] as HTMLInputElement | undefined : null;
+      const s = cells[stock] ? all('input', cells[stock])[0] as HTMLInputElement | undefined : null;
       return Boolean(p && p.value && s && s.value);
     });
     if (filled) break;
   }
 }
 
-async function stepPricing() {
+async function stepPricing(): Promise<string> {
   setStatus('正在填写价格与库存…');
   // 物流模板：未选时发货模式不展开，也没有库存列。
   const logistics = all('[data-create-field="物流模板"] .d-select')[0];
@@ -1318,7 +1347,7 @@ async function stepPricing() {
   return 'service';
 }
 
-async function stepService() {
+async function stepService(): Promise<string> {
   setStatus('正在设置运费模板与开售时间…');
   await clickTextWhenReady('span', '服务信息', 60000);
   const shipping = all('[data-create-field="运费模板"] .d-select')[0];
@@ -1336,17 +1365,17 @@ async function stepService() {
   return 'submit';
 }
 
-async function stepSubmit() {
+async function stepSubmit(): Promise<string> {
   setStatus('正在保存草稿…');
   const savedNow = () => {
-    const body = textOf(doc().body);
+    const body = textOf(doc()!.body);
     return /草稿成功|保存成功|已保存草稿/.test(body)
       || /\/app-item\/good\/edit\/|\/app-item\/list\/draft/.test(String(ROOT.location && ROOT.location.href || ''));
   };
   // 页面偶发把价格行重渲染清空，保存时会提示「错误项请输入售价 / N 项必填」。
   // 这种情况下重填价格再保存，最多 3 轮。
-  const invalidNow = () => /错误项|项必填|请输入售价/.test(textOf(doc().body));
-  let saved = savedNow();
+  const invalidNow = () => /错误项|项必填|请输入售价/.test(textOf(doc()!.body));
+  let saved: boolean | null = savedNow();
   for (let round = 0; round < 3 && !saved; round += 1) {
     // 保存前最后补一次，避免前面步骤的异步重渲染把必填项/价格行清空。
     await fillPriceTable();
@@ -1373,7 +1402,7 @@ async function stepSubmit() {
   return 'done';
 }
 
-const STEP_RUNNERS = {
+const STEP_RUNNERS: Record<string, () => Promise<string>> = {
   folder: stepFolder,
   upload: stepUpload,
   create: stepCreate,
@@ -1384,17 +1413,17 @@ const STEP_RUNNERS = {
   submit: stepSubmit
 };
 
-function paddle() {
+function paddle(): Promise<void> {
   // 让注入的面板先完成一次渲染，再开始操作。
   return delay(80);
 }
 
-async function run() {
+async function run(): Promise<void> {
   if (running) return;
   running = true;
   try {
     ensurePanel();
-    payload = await readPayload();
+    payload = await readPayload() as ListingPayload;
     state = await readState();
     if (!payload) {
       setStatus('没有找到上架数据，请回到商品页重新点击「一键上架」');
@@ -1453,8 +1482,8 @@ async function run() {
     }
     if (stopped) setStatus('已中止，当前进度已保留');
   } catch (error) {
-    setStatus('自动上架已停止：' + (error && error.message ? error.message : '未知错误'));
-    appendLog('失败：' + (error && error.message ? error.message : '未知错误'));
+    setStatus('自动上架已停止：' + (error && (error as { message?: unknown }).message ? (error as { message?: unknown }).message : '未知错误'));
+    appendLog('失败：' + (error && (error as { message?: unknown }).message ? (error as { message?: unknown }).message : '未知错误'));
     // 失败时保留状态：ark 上传中刷新很常见，刷新后应从下一组续传。
     // 草稿箱误接管由 30 分钟 TTL + 路由白名单 + 中止标记共同防控。
   } finally {
@@ -1462,8 +1491,8 @@ async function run() {
   }
 }
 
-if (doc() && doc().readyState === 'loading') {
-  doc().addEventListener('DOMContentLoaded', () => { run(); }, { once: true });
+if (doc() && doc()!.readyState === 'loading') {
+  doc()!.addEventListener('DOMContentLoaded', () => { run(); }, { once: true });
 } else {
   run();
 }
