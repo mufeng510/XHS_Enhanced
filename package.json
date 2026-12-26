@@ -31,7 +31,7 @@
     "build": "node scripts/build.cjs",
     "typecheck": "tsc --noEmit",
     "check": "node scripts/build.cjs && node scripts/static-check.cjs && tsc --noEmit",
-    "test:unit": "node --test --test-isolation=none tests/unit/extension.test.cjs tests/unit/background.test.cjs tests/unit/zip.test.cjs tests/unit/note-detail.test.cjs tests/unit/goods.test.cjs tests/unit/listing.test.cjs",
+    "test:unit": "node --test --test-isolation=none tests/unit/extension.test.cjs tests/unit/background.test.cjs tests/unit/zip.test.cjs tests/unit/note-detail.test.cjs tests/unit/goods.test.cjs tests/unit/listing.test.cjs tests/unit/offer1688.test.cjs",
     "test:browser": "node scripts/run-browser-tests.cjs",
     "test:browser:unix": "bash scripts/run-browser-tests.sh",
     "test": "npm run check && npm run test:unit && npm run test:browser",

@@ -2,8 +2,11 @@
 // 输入来自 goods-detail 采集，输出给 ark.xiaohongshu.com 的 content script 驱动表单。
 // 这里只放无副作用的函数，便于 node:test 直接验证。
 
-import { sanitizeFileName } from './zip';
-import { normalizeSpace } from './text';
+// 显式 .ts 后缀：本文件进入「单测直接 require 源码 .ts」的加载链（offer1688.ts
+// import 本文件的 listingStamp），Node require(esm)+类型剥离链要求显式扩展名
+//（tsconfig allowImportingTsExtensions 注释，同 remote.ts → env.ts 的写法）。
+import { sanitizeFileName } from './zip.ts';
+import { normalizeSpace } from './text.ts';
 
 export const LISTING_PAYLOAD_KEY = 'xhs-enhanced:listing-payload';
 export const LISTING_STATE_KEY = 'xhs-enhanced:listing-state';
