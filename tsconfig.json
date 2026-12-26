@@ -10,6 +10,10 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
+    // 允许 import 显式写 .ts 扩展名：esbuild/tsc(bundler) 均支持；同时让
+    // Node 24 的 require(esm)+类型剥离链（单测直接 require 源码 .ts）能解析。
+    // 需 noEmit（本项目 tsc 仅做类型检查，产物由 esbuild 生成），已满足。
+    "allowImportingTsExtensions": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["chrome"],
     "skipLibCheck": true,

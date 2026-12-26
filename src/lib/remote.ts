@@ -3,11 +3,9 @@
 // the extension's background service worker, which holds host permissions.
 // Binary responses come back base64 (structured clone cannot carry ArrayBuffer
 // from the worker reliably across all Chromium versions).
-// 注：此 import 保留 .js 后缀是刻意的——tests/unit/background.test.cjs 经
-// src/lib/remote.js shim require 本模块时走 Node 的 ESM 加载器，而 Node ESM
-// 不解析无扩展名 import（会退回 env.js shim → env.ts）。其余模块的相对
-// import 均已去掉 .js 后缀，esbuild/tsc 两侧照常解析。
-import { getChrome } from './env.js';
+// 注：显式 .ts 后缀使 tests/unit/background.test.cjs 能直接 require 本模块
+// （Node 24 原生类型剥离），无需 shim；esbuild/tsc 两侧照常解析。
+import { getChrome } from './env.ts';
 
 export const FETCH_MESSAGE = 'xhs-enhanced:fetch';
 export const COLLECT_NOTE_VIA_TAB_MESSAGE = 'xhs-enhanced:collect-note-via-tab';

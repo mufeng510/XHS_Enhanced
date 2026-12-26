@@ -313,7 +313,7 @@ test('falls back to opening options.html in a tab when openOptionsPage is unavai
 });
 
 // --- Hidden-tab note collection (M2 fallback for the batch downloader) -------
-const { COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } = require('../../src/lib/remote.js');
+const { COLLECT_NOTE_VIA_TAB_MESSAGE, COLLECT_NOTE_MESSAGE } = require('../../src/lib/remote.ts');
 
 function loadBackgroundWithTabs({ tabsCreate, tabsSendMessage, tabsRemove, fetchImpl } = {}) {
   const listeners = [];
