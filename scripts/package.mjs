@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Packages extension/ into dist/xhs-enhanced-extension-v<version>.zip for
 // store upload (Chrome Web Store / Edge Add-ons). Uses the project's own
-// stored-zip builder (src/lib/zip.js) so no external zip dependency is
+// stored-zip builder (src/lib/zip.ts) so no external zip dependency is
 // needed. Excludes Chrome's runtime cache (extension/_metadata/) and
 // dotfiles. Manifest must sit at the zip root.
 import { readdirSync, readFileSync, statSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildZip } from '../src/lib/zip.js';
+import { buildZip } from '../src/lib/zip.ts';
 
 const root = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 const extensionDir = join(root, 'extension');
