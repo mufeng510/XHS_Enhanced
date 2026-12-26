@@ -52,7 +52,7 @@
     if (!SAFE_METHODS.has(method)) return false;
     if (!/^https:\/\//i.test(url)) return false;
     if (STATIC_EXACT_HOSTS.has(hostOf(url))) return true;
-    return /^https:\/\/(?:[a-z0-9-]+\.)+xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url) || /^https:\/\/xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url);
+    return /^https:\/\/(?:[a-z0-9-]+\.)+xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url) || /^https:\/\/xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url) || /^https:\/\/(?:[a-z0-9-]+\.)+alicdn\.com(?::\d+)?(?:\/|$)/i.test(url) || /^https:\/\/alicdn\.com(?::\d+)?(?:\/|$)/i.test(url);
   }
   function originPattern(url) {
     try {

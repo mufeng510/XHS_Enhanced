@@ -199,3 +199,76 @@ test('uploadFileStatus ignores container text that mentions several files', () =
   assert.equal(api.uploadFileStatus(['A_01.png 上传成功 A_02.png 上传失败'], names[0], names), null);
   assert.equal(api.uploadFileStatus(['A_02.png 上传失败'], names[1], names), 'failed');
 });
+
+// ---------------------------------------------------------------------------
+// normalizeForUpload 的 webp/gif → PNG 兜底（src/content/listing.ts 专属逻辑，
+// 不在 content.js 里）——加载 listing.js bundle 本身，经 isTestMode() 挂载的
+// __XHS_LISTING_TEST_API__ 拿内部函数；与 load()（content.js 的 API）是两个通道。
+// ---------------------------------------------------------------------------
+
+function loadListingBundle({ createImageBitmap, OffscreenCanvas } = {}) {
+  const context = {
+    console,
+    __XHS_ENHANCED_TEST_MODE__: true,
+    atob: value => Buffer.from(String(value), 'base64').toString('binary'),
+    btoa: value => Buffer.from(String(value), 'binary').toString('base64'),
+    TextEncoder,
+    Uint8Array,
+    ArrayBuffer,
+    URL,
+    URLSearchParams,
+    Blob,
+    createImageBitmap,
+    OffscreenCanvas,
+    // readyState 'loading'：bundle 底部的 run() 派发挂到 DOMContentLoaded 上，
+    // mock 永不触发 —— vm 加载只为拿测试 API，不驱动上架流程。
+    document: { readyState: 'loading', addEventListener() {} }
+  };
+  context.globalThis = context;
+  vm.runInNewContext(fs.readFileSync('extension/listing.js', 'utf8'), context);
+  return context.__XHS_LISTING_TEST_API__;
+}
+
+test('normalizeForUpload re-encodes gif to PNG even when below the size limit', async () => {
+  // 重编码产物（FakeCanvas.convertToBlob 的返回字节）：真实 PNG 魔数开头。
+  const reencoded = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  class FakeCanvas {
+    constructor(width, height) { this.width = width; this.height = height; }
+    getContext() { return { drawImage() {} }; }
+    convertToBlob(options) {
+      return Promise.resolve(new Blob([reencoded], { type: (options && options.type) || 'image/png' }));
+    }
+  }
+  const api = loadListingBundle({
+    createImageBitmap: () => Promise.resolve({ width: 640, height: 480, close() {} }),
+    OffscreenCanvas: FakeCanvas
+  });
+  assert.ok(api && typeof api.normalizeForUpload === 'function', 'listing test seam must expose normalizeForUpload');
+  // GIF89a 魔数 + 少量填充（sniffImageMimeFromBytes 只看前 4 字节）。
+  const gif = Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9]);
+  const out = await api.normalizeForUpload(gif, 'image/gif', 'https://cbu01.alicdn.com/img/ibank/a.gif', 'main');
+  assert.ok(out, 're-encode must produce an upload entry');
+  assert.equal(out.ext, 'png');
+  assert.equal(out.type, 'image/png');
+  assert.deepEqual(Buffer.from(out.bytes), Buffer.from(reencoded));
+});
+
+test('normalizeForUpload keeps the original webp when decode fails', async () => {
+  class FakeCanvas {
+    constructor(width, height) { this.width = width; this.height = height; }
+    getContext() { return { drawImage() {} }; }
+    convertToBlob() { return Promise.resolve(new Blob([new Uint8Array(4)], { type: 'image/png' })); }
+  }
+  // 解码失败路径：createImageBitmap 返回 null（createImageBitmapSafe 同款降级）。
+  const api = loadListingBundle({
+    createImageBitmap: () => Promise.resolve(null),
+    OffscreenCanvas: FakeCanvas
+  });
+  // RIFF....WEBP 魔数（sniff 要求 ≥12 字节，VP8 块在 offset 8）。
+  const webp = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 9, 9, 9, 9]);
+  const out = await api.normalizeForUpload(webp, 'image/webp', 'https://cbu01.alicdn.com/img/ibank/a.webp', 'sku');
+  assert.ok(out, 'fallback must still produce an upload entry');
+  assert.equal(out.ext, 'webp');
+  assert.equal(out.type, 'image/webp');
+  assert.equal(out.bytes, webp, 'original bytes must pass through untouched');
+});

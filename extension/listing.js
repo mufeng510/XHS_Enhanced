@@ -1,5 +1,8 @@
 (() => {
   // src/lib/env.ts
+  function isTestMode() {
+    return globalThis.__XHS_ENHANCED_TEST_MODE__ === true;
+  }
   function getChrome() {
     try {
       const candidate = globalThis.chrome;
@@ -796,10 +799,51 @@
     if (blob.type === "image/png") return { bytes: compressed, ext: "png", type: "image/png" };
     return { bytes: compressed, ext: "jpg", type: "image/jpeg" };
   }
+  async function reencodeAsPng(bytes) {
+    const source = await createImageBitmapSafe(bytes, ROOT);
+    if (!source) return null;
+    try {
+      const size = sourceDimensions(source);
+      if (!size.width || !size.height) return null;
+      let canvas;
+      try {
+        if (typeof OffscreenCanvas === "function") canvas = new OffscreenCanvas(size.width, size.height);
+        else if (ROOT.document) {
+          canvas = ROOT.document.createElement("canvas");
+          canvas.width = size.width;
+          canvas.height = size.height;
+        } else return null;
+      } catch (_) {
+        return null;
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return null;
+      try {
+        ctx.drawImage(source, 0, 0);
+      } catch (_) {
+        return null;
+      }
+      const blob = await canvasToBlob(canvas, "image/png", void 0);
+      if (!blob) return null;
+      const out = new Uint8Array(await blob.arrayBuffer());
+      return out.length ? { bytes: out, ext: "png", type: "image/png" } : null;
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        if (source.close) source.close();
+      } catch (_) {
+      }
+    }
+  }
   async function normalizeForUpload(bytes, contentType, url, section) {
     const limited = await limitImageBytes(bytes, section);
     if (limited) return limited;
     const ext = extForImage(bytes, contentType, url, "png", ROOT);
+    if (ext === "webp" || ext === "gif") {
+      const png = await reencodeAsPng(bytes);
+      if (png) return png;
+    }
     const type = ext === "png" ? "image/png" : ext === "jpg" ? "image/jpeg" : ext === "webp" ? "image/webp" : "image/jpeg";
     return { bytes, ext, type };
   }
@@ -1689,6 +1733,9 @@
     } finally {
       running = false;
     }
+  }
+  if (isTestMode()) {
+    globalThis.__XHS_LISTING_TEST_API__ = { normalizeForUpload };
   }
   if (doc() && doc().readyState === "loading") {
     doc().addEventListener("DOMContentLoaded", () => {

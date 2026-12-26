@@ -32,7 +32,11 @@ function isStaticCdn(url: string, method: string): boolean {
   if (!/^https:\/\//i.test(url)) return false;
   if (STATIC_EXACT_HOSTS.has(hostOf(url))) return true;
   // Any https host under xhscdn.com (the image CDN family), GET/HEAD only.
-  return /^https:\/\/(?:[a-z0-9-]+\.)+xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url) || /^https:\/\/xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url);
+  // alicdn.com likewise（1688 图床，cbu01/cbu02.alicdn.com 等，offer1688 面板
+  // 下载/上架经此取图）：无 Referer 要求，DNR 规则保持 2 条不动；detail.1688.com
+  // 页面域不进静态门 —— originPattern + manifest 的 https://*.1688.com/* 已覆盖。
+  return /^https:\/\/(?:[a-z0-9-]+\.)+xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url) || /^https:\/\/xhscdn\.com(?::\d+)?(?:\/|$)/i.test(url)
+    || /^https:\/\/(?:[a-z0-9-]+\.)+alicdn\.com(?::\d+)?(?:\/|$)/i.test(url) || /^https:\/\/alicdn\.com(?::\d+)?(?:\/|$)/i.test(url);
 }
 
 function originPattern(url: string): string {

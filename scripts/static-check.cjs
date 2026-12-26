@@ -21,7 +21,7 @@ execFileSync(process.execPath, ['--check', 'tests/browser/harness.js'], { stdio:
 const manifest = JSON.parse(read('extension/manifest.json'));
 assert.equal(manifest.manifest_version, 3, 'MV3 required');
 assert.ok(manifest.name && manifest.version && manifest.description, 'name/version/description required');
-assert.deepEqual(manifest.content_scripts.length, 2, 'expected main + ark listing content_scripts entries');
+assert.deepEqual(manifest.content_scripts.length, 3, 'expected main + ark listing + 1688 offer content_scripts entries');
 assert.deepEqual(manifest.content_scripts[0].matches, [
   'https://www.xiaohongshu.com/search_result*',
   'https://www.xiaohongshu.com/user/profile/*',
@@ -34,6 +34,9 @@ assert.deepEqual(manifest.content_scripts[0].js, ['content.js']);
 assert.deepEqual(manifest.content_scripts[1].matches, ['https://ark.xiaohongshu.com/*'], 'ark listing match pattern changed');
 assert.deepEqual(manifest.content_scripts[1].js, ['listing.js'], 'ark listing bundle changed');
 assert.equal(manifest.content_scripts[1].run_at, 'document_idle');
+assert.deepEqual(manifest.content_scripts[2].matches, ['https://detail.1688.com/offer*'], '1688 offer match pattern changed');
+assert.deepEqual(manifest.content_scripts[2].js, ['offer1688.js'], '1688 offer bundle changed');
+assert.equal(manifest.content_scripts[2].run_at, 'document_idle');
 assert.equal(manifest.background && manifest.background.service_worker, 'background.js');
 assert.equal(manifest.options_ui && manifest.options_ui.page, 'options.html');
 assert.equal(manifest.options_ui && manifest.options_ui.open_in_tab, true);
@@ -51,6 +54,8 @@ assert(manifest.version === packageVersion, `version mismatch: manifest ${manife
 const hostPermissions = manifest.host_permissions || [];
 assert(hostPermissions.includes('https://*.xhscdn.com/*'), 'CDN host permission required');
 assert(hostPermissions.includes('https://*.xiaohongshu.com/*'), 'image CDN host permission required');
+assert(hostPermissions.includes('https://*.1688.com/*'), '1688 offer page host permission required');
+assert(hostPermissions.includes('https://*.alicdn.com/*'), '1688 alicdn image CDN host permission required');
 assert(!manifest.optional_host_permissions || manifest.optional_host_permissions.length === 0, 'no optional host permissions: nothing needs runtime-granted origins');
 for (const icon of Object.values(manifest.icons || {})) {
   assert(exists(path.join('extension', icon)), `missing icon: ${icon}`);
@@ -69,7 +74,7 @@ const ruleResources = manifest.declarative_net_request && manifest.declarative_n
 assert(Array.isArray(ruleResources) && ruleResources[0].path === 'rules.json' && ruleResources[0].enabled === true, 'DNR rule resource must be wired up');
 
 // --- bundled output ----------------------------------------------------------
-for (const file of ['extension/content.js', 'extension/listing.js', 'extension/options.js', 'extension/background.js']) {
+for (const file of ['extension/content.js', 'extension/listing.js', 'extension/offer1688.js', 'extension/options.js', 'extension/background.js']) {
   assert(exists(file), `${file} missing — run npm run build`);
   assert(fs.statSync(path.join(root, file)).size > 1000, `${file} looks stale`);
 }
@@ -92,6 +97,14 @@ const listingBundle = read('extension/listing.js');
 for (const required of ['xhs-enhanced-listing-progress', 'xhs-enhanced-listing-abort', '全国严谨基础包邮', '不设置，手工上架开售']) {
   assert(listingBundle.includes(required), `listing bundle missing marker: ${required}`);
 }
+const offerBundle = read('extension/offer1688.js');
+for (const required of [
+  'xhs-enhanced-offer-panel', 'xhs-enhanced-offer-download', 'xhs-enhanced-offer-auto-list',
+  'xhs-enhanced-offer-count', 'xhs-enhanced-offer-status',
+  '下载铺货资料', '一键上架到千帆', '1688_'
+]) {
+  assert(offerBundle.includes(required), `offer bundle missing marker: ${required}`);
+}
 assert(!content.includes('GM_xmlhttpRequest'), 'bundle must not reference GM_xmlhttpRequest');
 assert(!content.includes('unsafeWindow'), 'bundle must not reference unsafeWindow');
 
@@ -110,7 +123,7 @@ for (const rel of srcFiles) {
     assert(!source.includes(forbidden), `forbidden pattern in ${rel}: ${forbidden}`);
   }
 }
-for (const rel of ['extension/content.js', 'extension/listing.js', 'extension/options.js', 'extension/background.js']) {
+for (const rel of ['extension/content.js', 'extension/listing.js', 'extension/offer1688.js', 'extension/options.js', 'extension/background.js']) {
   const source = read(rel);
   for (const forbidden of ['.innerHTML =', 'eval(', 'new Function(', 'XMLHttpRequest']) {
     assert(!source.includes(forbidden), `forbidden pattern in ${rel}: ${forbidden}`);

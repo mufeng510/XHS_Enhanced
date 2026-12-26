@@ -30,6 +30,7 @@ const shared = {
 const builds = [
   { entryPoints: [path.join(root, 'src/content/index.ts')], outfile: path.join(root, 'extension/content.js') },
   { entryPoints: [path.join(root, 'src/content/listing.ts')], outfile: path.join(root, 'extension/listing.js') },
+  { entryPoints: [path.join(root, 'src/content/offer1688.ts')], outfile: path.join(root, 'extension/offer1688.js') },
   { entryPoints: [path.join(root, 'src/options/options.ts')], outfile: path.join(root, 'extension/options.js') },
   { entryPoints: [path.join(root, 'src/background/index.ts')], outfile: path.join(root, 'extension/background.js') }
 ];

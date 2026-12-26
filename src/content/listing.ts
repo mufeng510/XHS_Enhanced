@@ -3,11 +3,14 @@
 // 按 docs/design-auto-list.md 的 7 步流程驱动图片空间与商品发布表单。
 // 所有选择器优先用文案 / data-create-field / placeholder 等稳定锚点。
 
-import { getChrome } from '../lib/env';
+import { getChrome, isTestMode } from '../lib/env';
 import type { ContentRoot } from '../lib/env';
 import { fetchBytes } from '../lib/remote';
 import { shouldCompressListingImage, goodsCompressLimitFor, planDetailImageGroups } from '../lib/goods';
-import { extForImage, compressGoodsImageToLimit, stitchDetailImages, imageSize } from '../lib/goods-image';
+import {
+  extForImage, compressGoodsImageToLimit, stitchDetailImages, imageSize,
+  createImageBitmapSafe, sourceDimensions, canvasToBlob
+} from '../lib/goods-image';
 import {
   LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY,
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
@@ -445,10 +448,50 @@ interface UploadItem extends UploadLimitResult {
   height?: number;
 }
 
+// webp/gif → PNG 无条件重编码：千帆图片空间只收 jpg/png。XHS CDN 的图可以
+// 用 toListingImageUrl 改 format 参数绕开 webp，但 1688 的 alicdn URL 没有
+// 该参数可改（用户决策 2026-12-27），所以一律重编码。解码失败（无 canvas/
+// 解码不了）保留原样上传——兜底行为不变：宁可原样被拒收也不静默丢图。
+// 动画 GIF 只取第一帧。
+async function reencodeAsPng(bytes: Uint8Array): Promise<UploadLimitResult | null> {
+  const source = await createImageBitmapSafe(bytes, ROOT);
+  if (!source) return null;
+  try {
+    const size = sourceDimensions(source);
+    if (!size.width || !size.height) return null;
+    let canvas: HTMLCanvasElement | OffscreenCanvas;
+    try {
+      if (typeof OffscreenCanvas === 'function') canvas = new OffscreenCanvas(size.width, size.height);
+      else if (ROOT.document) {
+        canvas = ROOT.document.createElement('canvas');
+        canvas.width = size.width;
+        canvas.height = size.height;
+      } else return null;
+    } catch (_) { return null; }
+    const ctx = (canvas as HTMLCanvasElement).getContext('2d');
+    if (!ctx) return null;
+    try { ctx.drawImage(source, 0, 0); } catch (_) { return null; }
+    const blob = await canvasToBlob(canvas, 'image/png', undefined);
+    if (!blob) return null;
+    const out = new Uint8Array(await blob.arrayBuffer());
+    return out.length ? { bytes: out, ext: 'png', type: 'image/png' } : null;
+  } catch (_) {
+    return null;
+  } finally {
+    try { if (source.close) source.close(); } catch (_) { /* ignore */ }
+  }
+}
+
 async function normalizeForUpload(bytes: Uint8Array, contentType: unknown, url: string, section: string): Promise<UploadLimitResult | null> {
   const limited = await limitImageBytes(bytes, section);
   if (limited) return limited;
   const ext = extForImage(bytes, contentType, url, 'png', ROOT);
+  // webp/gif 低于分区上限也要转成 PNG（见 reencodeAsPng 注释）；
+  // 重编码失败时走下面的原样透传兜底。
+  if (ext === 'webp' || ext === 'gif') {
+    const png = await reencodeAsPng(bytes);
+    if (png) return png;
+  }
   const type = ext === 'png' ? 'image/png' : ext === 'jpg' ? 'image/jpeg'
     : ext === 'webp' ? 'image/webp' : 'image/jpeg';
   return { bytes, ext, type };
@@ -1489,6 +1532,12 @@ async function run(): Promise<void> {
   } finally {
     running = false;
   }
+}
+
+// 测试通道：单测 vm 加载本 bundle 时拿到内部函数（与 content.js 的
+// __XHS_ENHANCED_TEST_API__ 同款约定，仅测试模式挂载，线上不生效）。
+if (isTestMode()) {
+  (globalThis as unknown as { __XHS_LISTING_TEST_API__?: unknown }).__XHS_LISTING_TEST_API__ = { normalizeForUpload };
 }
 
 if (doc() && doc()!.readyState === 'loading') {

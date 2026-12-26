@@ -47,6 +47,15 @@
         "listing.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://detail.1688.com/offer*"
+      ],
+      "js": [
+        "offer1688.js"
+      ],
+      "run_at": "document_idle"
     }
   ],
   "permissions": [
@@ -58,7 +67,9 @@
   "host_permissions": [
     "https://xhscdn.com/*",
     "https://*.xhscdn.com/*",
-    "https://*.xiaohongshu.com/*"
+    "https://*.xiaohongshu.com/*",
+    "https://*.1688.com/*",
+    "https://*.alicdn.com/*"
   ],
   "declarative_net_request": {
     "rule_resources": [
