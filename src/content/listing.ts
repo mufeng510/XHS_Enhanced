@@ -16,7 +16,7 @@ import {
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
   FOLDER_NAME_MAX,
-  buildFolderName, buildTestFolderName, buildMonthFolderName, shortSpecValue, nextStep, isListingPayload, uploadFileStatus
+  buildFolderName, buildTestFolderName, buildYearFolderName, buildMonthFolderName, shortSpecValue, matchArkSpecType, nextStep, isListingPayload, uploadFileStatus
 } from '../lib/listing';
 import type { ListingPayload } from '../lib/listing';
 
@@ -36,6 +36,7 @@ const SHARED_DETAIL_NAME = '共用详情图_01.png';
 interface ListingState {
   step?: string;
   folderName?: string;
+  yearFolderName?: string;
   monthFolderName?: string;
   uploaded?: Record<string, boolean>;
   updatedAt?: number;
@@ -263,6 +264,33 @@ function clickElement(el: Element | null | undefined): boolean {
   } catch (_) { return false; }
 }
 
+// 可信点击前的坐标确认：等滚动落定（位置连续两次测量一致）并且该坐标的命中
+// 元素确实是目标本身。虚拟列表（选图抽屉的文件夹树）会在滚动后异步重渲染，
+// 只测一次的旧坐标可能点到别的行（真机复现：点 2026-12 却选中了 小鱼挂件）。
+async function measureTrustedPoint(el: Element): Promise<{ x: number; y: number } | null> {
+  const d = doc();
+  let prev = '';
+  let lastSig = '';
+  let lastHit = '';
+  for (let i = 0; i < 12; i += 1) {
+    let rect: DOMRect;
+    try { rect = el.getBoundingClientRect(); } catch (_) { return null; }
+    const sig = [rect.left, rect.top, rect.width, rect.height].map(Math.round).join(',');
+    lastSig = sig;
+    if (rect.width > 0 && rect.height > 0 && sig === prev) {
+      const x = Math.round(rect.left + rect.width / 2);
+      const y = Math.round(rect.top + rect.height / 2);
+      const hit = d && d.elementFromPoint ? d.elementFromPoint(x, y) : null;
+      if (hit && (hit === el || el.contains(hit) || hit.contains(el))) return { x, y };
+      lastHit = hit ? (hit.tagName + '.' + String(hit.className || '').slice(0, 40)) : 'null';
+    }
+    prev = sig;
+    await delay(120);
+  }
+  appendLog('可信点击取点失败：rect=' + lastSig + ' hit=' + (lastHit || '未稳定'));
+  return null;
+}
+
 // 千帆部分控件只认可信鼠标事件：进入图片文件夹、搜索下拉的 .d-checkbox-main。
 // 交后台用 chrome.debugger 的 Input.dispatchMouseEvent 点，失败再退回普通 click。
 async function sendTrustedInput(els: Element | Element[] | null | undefined, hover: unknown, scroll = true): Promise<boolean> {
@@ -272,16 +300,9 @@ async function sendTrustedInput(els: Element | Element[] | null | undefined, hov
   for (const el of list) {
     if (scroll) {
       try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (_) { /* ignore */ }
-      await delay(120); // 等滚动落定再取坐标，否则点偏
     }
-    const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      points.push({
-        x: Math.round(rect.left + rect.width / 2),
-        y: Math.round(rect.top + rect.height / 2),
-        hover: Boolean(hover)
-      });
-    }
+    const point = await measureTrustedPoint(el);
+    if (point) points.push({ x: point.x, y: point.y, hover: Boolean(hover) });
   }
   if (!points.length) return false;
   const api = chromeApi();
@@ -355,12 +376,14 @@ function currentDialog(): Element | null {
 
 // 选图抽屉内可能还有内层 [role=dialog]（预览层等），不包含文件夹树。
 // 统一返回真正包含文件夹树的容器，避免把点击/查找落在错误的容器里。
+// 出现多个可见弹层时取最后一个（DOM 顺序最末尾 = 最上层，正在用的那个）。
 function pickerRoot(): Element | null {
   const candidates = [
     ...all('[role="dialog"]').filter(isVisible),
     ...all('.d-drawer').filter(isVisible)
   ];
-  return candidates.find(el => el.querySelector('.d-virtual-tree')) || candidates[0] || null;
+  const withTree = candidates.filter(el => el.querySelector('.d-virtual-tree'));
+  return withTree[withTree.length - 1] || candidates[candidates.length - 1] || null;
 }
 
 function pickOption(selectEl: Element | null | undefined, label: string): Promise<boolean> {
@@ -713,10 +736,19 @@ function selectedFolderTexts(dialog: Element | null | undefined): string[] {
   return all('.d-virtual-tree-node-selected', d).filter(isRendered).map(textOf);
 }
 
-// 目标文件夹路径：YYYY-MM/商品名。旧状态里没有月份时退回单层。
+// 目标文件夹路径：YYYY/MM/商品名（用户 2026-12-30 定的归档结构）。
+// 旧状态存的是单层 YYYY-MM，拆成年/月两层继续用；更早的没有月份时退回单层。
+export function buildFolderPath(folderName: string, st: Partial<ListingState> | null | undefined): string[] {
+  const year = st && st.yearFolderName;
+  const month = st && st.monthFolderName;
+  if (month && /^\d{4}-\d{2}$/.test(month)) return [month.slice(0, 4), month.slice(5, 7), folderName];
+  if (year && month) return [year, month, folderName];
+  if (month) return [month, folderName];
+  return [folderName];
+}
+
 function folderPath(folderName: string): string[] {
-  const month = state && state.monthFolderName;
-  return month ? [month, folderName] : [folderName];
+  return buildFolderPath(folderName, state);
 }
 
 // 逐层点进图片空间侧栏的文件夹（点击即进入该目录）。
@@ -735,8 +767,9 @@ function hasDuplicateFolderError(): boolean {
   return /已存在|重复|同名|创建失败/.test(text);
 }
 
-// 确保顶层月份文件夹存在并进入：已存在就直接选中，不存在才新建。
-async function ensureMonthFolder(name: string): Promise<void> {
+// 确保当前目录下存在指定文件夹并进入：已存在就直接选中，不存在才新建。
+// 归档层级（YYYY → MM → 商品文件夹）逐层调用。
+async function ensureSpaceFolder(name: string): Promise<void> {
   const existing = await waitFor(() => folderNode(name), 30000);
   if (existing) {
     clickElement(existing);
@@ -752,7 +785,7 @@ async function ensureMonthFolder(name: string): Promise<void> {
   if (!clickText('button', '确定', dialog)) throw new Error('无法确认新建文件夹');
   await delay(1200);
   const folder = await waitFor(() => folderNode(name), 30000);
-  if (!folder) throw new Error('无法创建月份文件夹：' + name);
+  if (!folder) throw new Error('无法创建文件夹：' + name);
   clickElement(folder);
   await pace();
 }
@@ -762,9 +795,16 @@ async function stepFolder(): Promise<string> {
   paddle();
   // payload.title 已经按「·」截断过，这里不能再截一次。
   const baseTitle = payload.title;
-  const monthName = (state && state.monthFolderName) || buildMonthFolderName(new Date());
-  // 先建/选中 YYYY-MM，商品文件夹建在它里面。
-  await ensureMonthFolder(monthName);
+  // 归档结构：根目录/YYYY/MM/商品文件夹（用户 2026-12-30 定的层级）。
+  let yearName = (state && state.yearFolderName) || buildYearFolderName(new Date());
+  let monthName = (state && state.monthFolderName) || buildMonthFolderName(new Date());
+  // 旧状态存的是单层 YYYY-MM：拆成年/月两层续用。
+  if (/^\d{4}-\d{2}$/.test(monthName)) {
+    yearName = monthName.slice(0, 4);
+    monthName = monthName.slice(5, 7);
+  }
+  await ensureSpaceFolder(yearName);
+  await ensureSpaceFolder(monthName);
   let folderName = TEST_UNIQUE_FOLDER
     ? buildTestFolderName(baseTitle, new Date())
     : buildFolderName(baseTitle, folderNames().includes(baseTitle), new Date());
@@ -790,8 +830,8 @@ async function stepFolder(): Promise<string> {
     created = await waitFor(() => folderNames().includes(folderName), 30000, 200);
   }
   if (!created) throw new Error('无法创建文件夹（可能重名）');
-  await saveState({ step: 'upload', folderName, monthFolderName: monthName });
-  appendLog('文件夹：' + monthName + '/' + folderName);
+  await saveState({ step: 'upload', folderName, monthFolderName: monthName, yearFolderName: yearName });
+  appendLog('文件夹：' + yearName + '/' + monthName + '/' + folderName);
   return 'upload';
 }
 
@@ -887,12 +927,14 @@ async function scrollTreeToNode(name: string, scope: Element | null, anchor: Ele
     || (scope && scope.querySelector ? scope.querySelector('.vue-recycle-scroller') : null);
   if (!scroller) return null;
   scroller.scrollTop = 0;
+  scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
   await delay(300);
   for (let guard = 0; guard < 40; guard += 1) {
     const hit = folderNode(name, scope);
     if (hit) return hit;
     const before = scroller.scrollTop;
     scroller.scrollTop = Math.min(before + Math.max(60, scroller.clientHeight - 40), scroller.scrollHeight);
+    scroller.dispatchEvent(new Event('scroll', { bubbles: true }));
     await delay(350);
     if (scroller.scrollTop === before) break;
   }
@@ -902,6 +944,8 @@ async function scrollTreeToNode(name: string, scope: Element | null, anchor: Ele
 async function selectFolderInPicker(folderName: string): Promise<Element> {
   const dialog = await waitFor(() => pickerRoot(), 60000);
   if (!dialog) throw new Error('图片选择抽屉未出现');
+  const visibleLayers = all('.d-drawer, [role="dialog"]').filter(isVisible).length;
+  if (visibleLayers > 1) appendLog('检测到多个可见弹层（' + visibleLayers + '），按含文件夹树的首个处理');
   // 根节点可能被折叠（上一次点它的标题会把整棵树折叠），此时子文件夹只是
   // -9999 的回收行，既找不到也滚不到：先展开根节点（点箭头，不点标题）。
   const rootTitle = folderNode('我的图片', dialog);
@@ -911,7 +955,7 @@ async function selectFolderInPicker(folderName: string): Promise<Element> {
     if (!await trustedClicks([rootSwitcher])) clickElement(rootSwitcher);
     await delay(800);
   }
-  // 逐层进入：YYYY-MM → 商品文件夹。
+  // 逐层进入：YYYY → MM → 商品文件夹。
   let anchor: Element | null = null;
   const path = folderPath(folderName);
   for (let index = 0; index < path.length; index += 1) {
@@ -919,17 +963,40 @@ async function selectFolderInPicker(folderName: string): Promise<Element> {
     let folder = await waitFor(() => folderNode(name, dialog), 8000, 250);
     if (!folder) folder = await scrollTreeToNode(name, dialog, anchor);
     if (!folder) throw new Error('图片抽屉里找不到文件夹：' + name);
-    const inFolder = () => selectedFolderTexts(dialog).some(text => text.includes(name));
+    const inFolder = () => selectedFolderTexts(dialog).some(text => {
+      // 按路径段精确匹配：月份文件夹名很短（如 12），商品名里的时间戳
+      // （…-1230113601）会包含它的子串，includes 会误判「已进入」。
+      const parts = String(text || '').split('/').map(part => part.trim());
+      return parts[parts.length - 1] === name || parts.includes(name);
+    });
     // 标题点击会切换展开状态：已选中时不要再点，否则会把展开的树折叠回去。
     if (!inFolder()) {
-      if (!await trustedClicks([folder])) clickElement(folder);
-      let entered = await waitFor(inFolder, 12000, 200);
-      if (!entered) {
-        const title = folder.querySelector('.d-virtual-tree-node-title') || folder;
-        if (!await trustedClicks([title])) clickElement(title);
-        entered = await waitFor(inFolder, 12000, 200);
+      // 虚拟列表会异步重渲染/回收节点，点击坐标可能打在别的行上（真机复现：
+      // 点 2026-12 却选中了 小鱼挂件）。每轮重新按名字取节点（必要时重新滚动），
+      // 点击后校验选中态，没进就再点。
+      for (let attempt = 0; attempt < 4 && !inFolder(); attempt += 1) {
+        const current = folderNode(name, dialog) || await scrollTreeToNode(name, dialog, anchor);
+        if (!current) {
+          appendLog('未找到文件夹节点：' + name + '（第 ' + (attempt + 1) + ' 次）');
+          continue;
+        }
+        let rectText = '';
+        try {
+          const r = current.getBoundingClientRect();
+          rectText = [r.left, r.top, r.width, r.height].map(Math.round).join(',');
+        } catch (_) { /* ignore */ }
+        const clicked = await trustedClicks([current]);
+        appendLog('进入文件夹 ' + name + '（第 ' + (attempt + 1) + ' 次）：rect=' + rectText
+          + ' 可信点击=' + (clicked ? 'ok' : 'fail') + ' 已选=' + (selectedFolderTexts(dialog).join('|') || '无'));
+        if (!clicked) clickElement(current);
+        if (await waitFor(inFolder, 3000, 200)) break;
+        const title = current.querySelector('.d-virtual-tree-node-title') || current;
+        if (title !== current) {
+          if (!await trustedClicks([title])) clickElement(title);
+          if (await waitFor(inFolder, 3000, 200)) break;
+        }
       }
-      if (!entered) throw new Error('未能进入图片文件夹：' + name);
+      if (!inFolder()) throw new Error('未能进入图片文件夹：' + name);
     }
     anchor = folderNode(name, dialog) || folder;
     if (index < path.length - 1) {
@@ -994,6 +1061,9 @@ async function confirmPicker(dialog: Element | null): Promise<void> {
   }, 30000);
   if (!confirm) throw new Error('图片抽屉无确认按钮');
   clickElement(confirm);
+  // 等抽屉真正关闭再继续：下一步（规格图匹配/再次开选图抽屉）紧接着执行，
+  // 关闭动画没结束的话 pickerRoot() 可能拿到正在消失的旧抽屉。
+  await waitFor(() => (pickerRoot() ? null : true), 5000, 150);
 }
 
 async function stepCreate(): Promise<string> {
@@ -1156,10 +1226,14 @@ async function addSharedDetailImage(): Promise<boolean> {
     await delay(2000);
   }
   if (!card) {
-    appendLog('根目录未找到共用详情图 ' + SHARED_DETAIL_NAME + '（选中 ' + selectedText() + '，根节点 y=' + rootY + '），跳过');
+    const cardCount = all('.material-image-card', dialog).length;
+    appendLog('根目录未找到共用详情图 ' + SHARED_DETAIL_NAME + '（选中 ' + selectedText() + '，根节点 y=' + rootY + '，卡片数=' + cardCount + '），跳过');
     const cancel = findByText('button', '取消', dialog);
     if (cancel) clickElement(cancel);
-    await delay(400);
+    // 等抽屉真正关掉再返回：下一步马上又要开选图抽屉，关闭动画没结束的话
+    // pickerRoot() 可能拿到正在消失的旧抽屉（真机：随后进文件夹全部点空）。
+    await waitFor(() => (pickerRoot() ? null : true), 4000, 150);
+    await delay(200);
     return false;
   }
   if (!await trustedClicks([card])) clickElement(card);
@@ -1223,41 +1297,52 @@ async function addExtraSpecGroups(): Promise<void> {
   const field = fields.find(f => textOf(f).includes('添加规格类型')) || fields[0];
   if (!field) return;
   for (const group of groups) {
-    const label = all('*', field).find(el => !el.children.length && textOf(el) === group.name);
-    if (!label) {
+    // 千帆的规格类型是固定枚举（颜色分类/参考身高/尺码(spv)/裤长…），商品页的
+    // 维度名（如「规格/尺寸」）不一定与之一致：精确匹配失败时按语义关键词兜底。
+    const boxes = all('.d-checkbox-main-label', field);
+    const boxTexts = boxes.map(textOf);
+    const optionName = matchArkSpecType(group.name, boxTexts);
+    const box = optionName ? boxes[boxTexts.indexOf(optionName)] : null;
+    if (!box) {
       appendLog('找不到规格类型复选框：' + group.name);
       continue;
     }
-    const box = label.closest('.d-checkbox-main-label') || label.parentElement;
     const checked = () => {
-      const sim = box && box.querySelector('.d-checkbox-simulator');
+      const sim = box.querySelector('.d-checkbox-simulator');
       return Boolean(sim && !sim.classList.contains('unchecked'));
     };
     if (!checked()) {
       // 真机这一组复选框的可点区域是 .d-checkbox-main-label；不同构建下
       // 可信点击落点可能偏，依次尝试容器、模拟器、文本 span，每个都验证状态。
-      const candidates = [box, box && box.querySelector('.d-checkbox-simulator'), label].filter(Boolean) as Element[];
+      const inner = all('*', box).find(el => !el.children.length && textOf(el) === optionName);
+      const candidates = [box, box.querySelector('.d-checkbox-simulator'), inner].filter(Boolean) as Element[];
       for (const target of candidates) {
         if (!await trustedClicks([target])) clickWithMouseEvents(target);
         await delay(600);
         if (checked()) break;
       }
       if (!checked()) {
-        appendLog('规格类型勾选失败：' + group.name);
+        appendLog('规格类型勾选失败：' + group.name + ' → ' + optionName);
         continue;
       }
       await pace();
     }
-    appendLog('已勾选规格类型：' + group.name);
+    appendLog('已勾选规格类型：' + group.name + (optionName === group.name ? '' : ' → ' + optionName));
     // 找到该规格组的容器（包含「请选择或输入自定义规格值」输入框的最小祖先）。
-    const title = all('*', field).find(el => !el.children.length && textOf(el) === group.name);
-    let root = title ? title.parentElement : null;
-    while (root && root !== field
-      && !all('input[placeholder^="请选择或输入自定义规格值"]', root).length) {
-      root = root.parentElement;
+    // 同名复选框节点要排除掉，从新增的规格组标题往回找。
+    const titles = all('*', field).filter(el => !el.children.length && textOf(el) === optionName
+      && !el.closest('.d-checkbox-main-label'));
+    let root: Element | null = null;
+    for (let i = titles.length - 1; i >= 0 && !root; i -= 1) {
+      let candidate = titles[i].parentElement;
+      while (candidate && candidate !== field
+        && !all('input[placeholder^="请选择或输入自定义规格值"]', candidate).length) {
+        candidate = candidate.parentElement;
+      }
+      if (candidate && candidate !== field) root = candidate;
     }
-    if (!root || root === field) {
-      appendLog('规格值输入区未出现：' + group.name);
+    if (!root) {
+      appendLog('规格值输入区未出现：' + optionName);
       continue;
     }
     for (const value of group.values) {
@@ -1545,7 +1630,7 @@ async function run(): Promise<void> {
 // 测试通道：单测 vm 加载本 bundle 时拿到内部函数（与 content.js 的
 // __XHS_ENHANCED_TEST_API__ 同款约定，仅测试模式挂载，线上不生效）。
 if (isTestMode()) {
-  (globalThis as unknown as { __XHS_LISTING_TEST_API__?: unknown }).__XHS_LISTING_TEST_API__ = { normalizeForUpload };
+  (globalThis as unknown as { __XHS_LISTING_TEST_API__?: unknown }).__XHS_LISTING_TEST_API__ = { normalizeForUpload, buildFolderPath };
 }
 
 if (doc() && doc()!.readyState === 'loading') {

@@ -112,9 +112,9 @@ import {
   LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE, LISTING_INJECT_FILES_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
   DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
-  buildListingTitle, buildFolderName, buildMonthFolderName, listingStamp,
+  buildListingTitle, buildFolderName, buildYearFolderName, buildMonthFolderName, listingStamp,
   extractSkuPrices, extractVariantPriceMap, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
-  extractProductTitle, toListingImageUrl, resolveSkuColorName, uploadFileStatus
+  extractProductTitle, toListingImageUrl, resolveSkuColorName, uploadFileStatus, matchArkSpecType
 } from '../lib/listing';
 import { syncGoodsPanel, removeGoodsPanel, getGoodsImagesSnapshot } from './goods';
 
@@ -1605,9 +1605,9 @@ function onFocusToggleClick() {
     LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_START_MESSAGE, LISTING_INJECT_FILES_MESSAGE,
     ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL,
     DEFAULT_INVENTORY, TITLE_MAX, FOLDER_NAME_MAX,
-    buildListingTitle, buildFolderName, buildMonthFolderName, listingStamp,
+    buildListingTitle, buildFolderName, buildYearFolderName, buildMonthFolderName, listingStamp,
     extractSkuPrices, extractVariantPriceMap, extractDisplayedPrice, buildListingPayload, isListingPayload, nextStep,
-    extractProductTitle, toListingImageUrl, resolveSkuColorName, uploadFileStatus,
+    extractProductTitle, toListingImageUrl, resolveSkuColorName, uploadFileStatus, matchArkSpecType,
     READ_ATTRIBUTES, SELECTORS
   });
 

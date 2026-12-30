@@ -183,7 +183,7 @@ ark 页 content script（新 bundle：extension/listing.js）
 - 用户要求填**原价/划线价**（`headerV4.priceText`），不是到手价 `dealPrice`；已改。
 - 新商品（`6b04e7d77180cb00155c5724`）规格值带括号说明（`73【建议60-70cm】`）。**纠正误判**：千帆价格表 cell 实际显示完整值（外加「不启用」后缀），并非截断成短值；此前"长短不匹配"的推断是错的。真正根因是旧 `specsOf()` 只取纯数字（`1`、`2` 行号）去匹配完整规格值，永远匹配不上，所有行回退到第一行价格 39.9。已改为从行文本直接匹配完整规格值，按 `规格值|颜色` 查表。真机截图验证：橙色/米白/深灰 × 73..150 原价逐档递增（39.9/44.9/45.9/46.9/47.9/48.9/49.9/50.9/51.9），库存 9999。`shortSpecValue()` 仅作兼容兜底，不是根因。
 - 同商品第二步默认详情图 5 张删不掉：hover 后删除控件（`.trigger-opera__item`「删除」）确实出现，但合成 `.click()` 在千帆无效。已改用 `trustedClicks([remove], false)`（不滚动，避免 popover 消失），失败时记录日志并停止，不再空转 60 轮。
-- 测试环境坑：千帆图片空间最多 20 个文件夹，达到上限后「新建文件夹」按钮 disabled，脚本报「无法创建文件夹（可能重名）」；需先删除旧测试文件夹。
+- 测试环境坑：千帆图片空间**根目录直接子文件夹最多 20 个**（2026-12-30 用户澄清：不是总数），达到上限后「新建文件夹」按钮 disabled，脚本报「无法创建文件夹（可能重名）」；需先删旧测试文件夹。
 
 ## 8.7 用户修订（2026-11-27）
 - 第一步：标题填完等领域自动识别类目即可，不要点类目区域（焦点会被带到搜索框）；等「已选类目」出现后直接点「信息已确认，下一步」。
@@ -192,6 +192,21 @@ ark 页 content script（新 bundle：extension/listing.js）
 - 规格：从商品页采集全部规格维度与值（`payload.specs`），颜色维由规格图生成，其余（尺码(spv) 73..160）按名称过滤后在千帆「添加规格类型」中勾选并填值，然后填价格库存全部行。
 - 保存草稿即结束，**不再点「提交商品」**；剩余红色标记必填项由用户手工处理。
 - 中止：不再写进度状态、不再自动恢复；保留中止标记，重跑需先清理草稿箱/图片空间再点一键上架。
+
+## 8.9 2026-12-30 修订与真机验证
+
+用户新要求：图片空间归档改为 `根目录/YYYY/MM/商品文件夹` 三层（原 `YYYY-MM` 单层）。根目录直接子文件夹上限 20（2026-12-30 澄清），按年份分层后根目录每年只占 1 个文件夹。
+
+- **归档路径**：`buildYearFolderName(now)` → `YYYY`；`buildMonthFolderName(now)` 改返回 `MM`；state 新增 `yearFolderName`；`buildFolderPath(folderName, state)` 返回 `[YYYY, MM, folderName]`（旧状态只有 `YYYY-MM` 时自动拆成 `[YYYY, MM, folderName]`，无月份退回单层）；`ensureMonthFolder` 改名 `ensureSpaceFolder` 逐层建/进；上传、重试回跳、发布页选图抽屉（`selectFolderInPicker`）都走同一 `folderPath`。
+- **虚拟树滚动**：`scrollTreeToNode` 改 `scrollTop` 后必须 `dispatchEvent(new Event('scroll', {bubbles:true}))`，否则 `vue-recycle-scroller` 不重渲染，目标行找不到（真机：dispatch 后滚 200px 即命中）。
+- **选图抽屉进入文件夹不稳定**（日志「失败：未能进入图片文件夹：2026」）根因两处：
+  1. `addSharedDetailImage` 点取消后只 `delay(400)` 就 `openDetailPicker()`，`pickerRoot()` 抓到正在关闭的旧抽屉（下一步进文件夹全点空）；`confirmPicker` 同理。修复：`pickerRoot()` 多弹层改取最后一个（DOM 最末 = 最上层），取消/确认后 `waitFor(() => pickerRoot() ? null : true)` 等抽屉真正消失。
+  2. `inFolder` 用 `text.includes(name)` 判断已选文件夹，太短的月份名（`12`）会被商品文件夹名时间戳 `…-1230132726` 子串误命中；改为 `selectedFolderTexts` 按路径段精确匹配。
+- **可信点击取点**：`sendTrustedInput` 新增 `measureTrustedPoint`（rect 连续两次一致 + `elementFromPoint` 命中自身），失败时记日志并退回普通 click；`selectFolderInPicker` 每轮记录 `进入文件夹 <name>（第 N 次）：rect=… 可信点击=ok|fail 已选=…`。
+- **规格类型匹配**：新增纯函数 `matchArkSpecType(groupName, optionNames)`（`src/lib/listing.ts`）：去括号精确 → 语义同义词（`尺码/尺寸/规格/size → 尺码(spv)` 等）→ 双向包含。`addExtraSpecGroups` 用它定位复选框并校验 `.d-checkbox-simulator` checked 状态，日志 `已勾选规格类型：规格/尺寸 → 尺码(spv)`。
+- **共用详情图**：找不到根目录 `共用详情图_01.png` 时日志补充卡片数诊断并等待抽屉关闭（此前非致命跳过；本轮真机已成功选中）。
+- **真机全链路验证**（商品 `6b1f7d6c7180cb0015059a22`，Chrome 登录态，Browse MCP）：新文件夹 `2026/12/【半价活动中】20-1230171445` 创建成功；`进入文件夹 2026 → 12 → 商品文件夹` 均**第一次尝试可信点击 ok**；主图 6 / 详情图拼接 1 组 / 详情图 14 上传成功；默认详情图删除成功；详情图表单 15 张（14 `D详情图` + 1 共用详情图，无平台默认图）；`尺码(spv)` 勾选 + 9 个值（73CM…150cm）填入、`颜色分类` 3 张 SKU 图、价格表 27 组合行售价 65.9/67.9… + 库存 9999；走到「保存草稿」仍被「基础信息 2 项必填（材质成分、面料）」拦截（用户 2026-11-27 既定边界：不自动填材质/面料，人工补）。
+- **测试**：check ✅、单测 131/131（listing.test.cjs 22）、harness 242 断言 0 失败（`XHS_BROWSER=/usr/bin/chromium bash scripts/run-browser-tests.sh`）。
 
 ## 9. 非目标（本次不做）
 

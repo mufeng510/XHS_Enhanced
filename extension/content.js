@@ -1843,9 +1843,16 @@
     const limit = Math.max(1, Number(maxLength) || TITLE_MAX);
     return chars.length > limit ? chars.slice(0, limit).join("") : cleaned;
   }
+  function buildYearFolderName(now) {
+    const date = validDate(now);
+    return String(date.getFullYear());
+  }
   function buildMonthFolderName(now) {
-    const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
-    return String(date.getFullYear()) + "-" + pad23(date.getMonth() + 1);
+    const date = validDate(now);
+    return pad23(date.getMonth() + 1);
+  }
+  function validDate(now) {
+    return now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
   }
   function buildFolderName(title, exists, now) {
     const base = sanitizeFileName(title || "", "商品", FOLDER_NAME_MAX);
@@ -1923,6 +1930,36 @@
   }
   function shortSpecValue(value) {
     return String(value == null ? "" : value).replace(/[【\[(（][^】\])）]*[】\])）]/g, "").replace(/\s+/g, " ").trim();
+  }
+  function matchArkSpecType(groupName, optionNames) {
+    const name = normalizeSpace(groupName || "");
+    if (!name) return null;
+    const options = (Array.isArray(optionNames) ? optionNames : []).map(normalizeSpace).filter(Boolean);
+    if (!options.length) return null;
+    const bare = (text) => String(text || "").replace(/[（(][^）)]*[）)]/g, "").replace(/\s+/g, "").toLowerCase();
+    const target = bare(name);
+    const exact = options.find((option) => bare(option) === target);
+    if (exact) return exact;
+    const rules = [
+      [/颜色|色系|配色|color/i, /颜色/],
+      [/尺码|尺寸|码数|规格|size/i, /尺码|尺寸/],
+      [/身高|高度/i, /身高/],
+      [/年龄/i, /年龄/],
+      [/款式|版型|风格|样式/i, /款式/],
+      [/面料|材质|成分/i, /面料|材质/],
+      [/裤长|衣长|裙长|长度/i, /长度|裤长|衣长/],
+      [/包装|数量|件数/i, /数量|包装/],
+      [/套装|组合/i, /套装/]
+    ];
+    for (const [from, to] of rules) {
+      if (!from.test(name)) continue;
+      const hit = options.find((option) => to.test(option));
+      if (hit) return hit;
+    }
+    return options.find((option) => {
+      const text = bare(option);
+      return Boolean(text) && (text.includes(target) || target.includes(text));
+    }) || null;
   }
   function extractVariantPriceMap(body) {
     let data;
@@ -4545,6 +4582,7 @@
     FOLDER_NAME_MAX,
     buildListingTitle,
     buildFolderName,
+    buildYearFolderName,
     buildMonthFolderName,
     listingStamp,
     extractSkuPrices,
@@ -4557,6 +4595,7 @@
     toListingImageUrl,
     resolveSkuColorName,
     uploadFileStatus,
+    matchArkSpecType,
     READ_ATTRIBUTES,
     SELECTORS
   });

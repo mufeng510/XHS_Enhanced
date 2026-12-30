@@ -109,11 +109,32 @@ test('buildFolderName respects the 20-char limit and adds a timestamp only on co
   assert.ok(Array.from(dup).length <= 20);
 });
 
-test('buildMonthFolderName renders YYYY-MM for the picture-space archive', () => {
+test('buildYearFolderName and buildMonthFolderName render the YYYY / MM archive names', () => {
   const api = load();
-  assert.equal(api.buildMonthFolderName(new Date(2026, 11, 10)), '2026-12');
-  assert.equal(api.buildMonthFolderName(new Date(2026, 0, 1)), '2026-01');
-  assert.equal(api.buildMonthFolderName(new Date(2027, 8, 30)), '2027-09');
+  // 归档结构：根目录 YYYY，年份内 MM（用户 2026-12-30 定的层级）。
+  assert.equal(api.buildYearFolderName(new Date(2026, 11, 10)), '2026');
+  assert.equal(api.buildMonthFolderName(new Date(2026, 11, 10)), '12');
+  assert.equal(api.buildMonthFolderName(new Date(2026, 0, 1)), '01');
+  assert.equal(api.buildMonthFolderName(new Date(2027, 8, 30)), '09');
+  assert.equal(api.buildYearFolderName(new Date(2027, 0, 1)), '2027');
+  // 非法输入退回当前时间，不抛异常
+  assert.equal(api.buildMonthFolderName(null).length, 2);
+  assert.equal(api.buildYearFolderName(undefined).length, 4);
+});
+
+test('buildFolderPath walks YYYY/MM/product and splits legacy YYYY-MM states', () => {
+  const api = loadListingBundle();
+  assert.ok(typeof api.buildFolderPath === 'function', 'listing seam must expose buildFolderPath');
+  const path = (st) => Array.from(api.buildFolderPath('小羊-1230', st));
+  // 新结构：年 + 月 → 三层路径
+  assert.deepEqual(path({ yearFolderName: '2026', monthFolderName: '12' }), ['2026', '12', '小羊-1230']);
+  // 旧状态（单层 YYYY-MM）拆成年/月两层
+  assert.deepEqual(path({ monthFolderName: '2026-12' }), ['2026', '12', '小羊-1230']);
+  // 更老的没有月份：单层兜底
+  assert.deepEqual(path(null), ['小羊-1230']);
+  assert.deepEqual(path({}), ['小羊-1230']);
+  // 只有月份没有年份（半途状态）：两层兜底
+  assert.deepEqual(path({ monthFolderName: '12' }), ['12', '小羊-1230']);
 });
 
 test('listingStamp renders YYYYMMDD_HHmm', () => {
@@ -168,6 +189,23 @@ test('nextStep walks the listing step machine once', () => {
   assert.equal(api.nextStep('upload'), 'create');
   assert.equal(api.nextStep('submit'), 'done');
   assert.equal(api.nextStep('done'), 'done');
+});
+
+test('matchArkSpecType maps the product-page spec name to the ark spec-type enum', () => {
+  const api = load();
+  const options = ['颜色分类', '参考身高', '包装数量', '套装明细', '款式', '适用年龄', '尺码(spv)', '裤长'];
+  // 真机商品页维度名是「规格/尺寸」，千帆枚举里叫「尺码(spv)」。
+  assert.equal(api.matchArkSpecType('规格/尺寸', options), '尺码(spv)');
+  assert.equal(api.matchArkSpecType('尺码', options), '尺码(spv)');
+  assert.equal(api.matchArkSpecType('尺码(spv)', options), '尺码(spv)');
+  assert.equal(api.matchArkSpecType('颜色分类', options), '颜色分类');
+  assert.equal(api.matchArkSpecType('尺寸', options), '尺码(spv)');
+  assert.equal(api.matchArkSpecType('参考身高', options), '参考身高');
+  assert.equal(api.matchArkSpecType('裤长', options), '裤长');
+  // 无可对应项时不乱猜
+  assert.equal(api.matchArkSpecType('适用季节', options), null);
+  assert.equal(api.matchArkSpecType('', options), null);
+  assert.equal(api.matchArkSpecType('尺码', []), null);
 });
 
 test('uploadFileStatus reads each file row and ignores the batch summary', () => {

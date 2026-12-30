@@ -78,10 +78,22 @@ export function buildListingTitle(rawTitle: unknown, maxLength: number = TITLE_M
   return chars.length > limit ? chars.slice(0, limit).join('') : cleaned;
 }
 
-// 图片空间按月归档：顶层文件夹名 YYYY-MM（本地时间）。
+// 图片空间归档：根目录按年 YYYY 建文件夹、年份内按月 MM 建子文件夹、商品文件夹
+// 建在月份里。根目录的直接子文件夹有 20 个上限（真机 2026-12-30 确认），按年分层
+// 后每年只占根目录一个位置。
+export function buildYearFolderName(now: unknown): string {
+  const date = validDate(now);
+  return String(date.getFullYear());
+}
+
+// 月份子文件夹名：MM（两位补零），建在年份文件夹内。
 export function buildMonthFolderName(now: unknown): string {
-  const date = (now && typeof (now as Date).getTime === 'function' && !Number.isNaN((now as Date).getTime())) ? (now as Date) : new Date();
-  return String(date.getFullYear()) + '-' + pad2(date.getMonth() + 1);
+  const date = validDate(now);
+  return pad2(date.getMonth() + 1);
+}
+
+function validDate(now: unknown): Date {
+  return (now && typeof (now as Date).getTime === 'function' && !Number.isNaN((now as Date).getTime())) ? (now as Date) : new Date();
 }
 
 // 文件夹名上限 20 字。同名已存在时追加 `-MMDDHHmm`（仍能塞进 20 字）。
@@ -182,6 +194,46 @@ export function shortSpecValue(value: unknown): string {
     .replace(/[【\[(（][^】\])）]*[】\])）]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// 千帆「添加规格类型」是固定枚举（颜色分类 / 参考身高 / 尺码(spv) / 裤长 …），
+// 小红书商品页的规格维度名不一定与之一致（如「规格/尺寸」），精确匹配会落空。
+// 返回千帆侧选项的原文名；没有可对应项时返回 null。
+export function matchArkSpecType(groupName: unknown, optionNames: Array<unknown> | null | undefined): string | null {
+  const name = normalizeSpace(groupName || '');
+  if (!name) return null;
+  const options = (Array.isArray(optionNames) ? optionNames : []).map(normalizeSpace).filter(Boolean);
+  if (!options.length) return null;
+  const bare = (text: string) => String(text || '')
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/\s+/g, '')
+    .toLowerCase();
+  const target = bare(name);
+  // 1) 去掉括号说明后完全相同：「尺码(spv)」≈「尺码」
+  const exact = options.find(option => bare(option) === target);
+  if (exact) return exact;
+  // 2) 语义同义词：按维度含义匹配千帆枚举
+  const rules: Array<[RegExp, RegExp]> = [
+    [/颜色|色系|配色|color/i, /颜色/],
+    [/尺码|尺寸|码数|规格|size/i, /尺码|尺寸/],
+    [/身高|高度/i, /身高/],
+    [/年龄/i, /年龄/],
+    [/款式|版型|风格|样式/i, /款式/],
+    [/面料|材质|成分/i, /面料|材质/],
+    [/裤长|衣长|裙长|长度/i, /长度|裤长|衣长/],
+    [/包装|数量|件数/i, /数量|包装/],
+    [/套装|组合/i, /套装/]
+  ];
+  for (const [from, to] of rules) {
+    if (!from.test(name)) continue;
+    const hit = options.find(option => to.test(option));
+    if (hit) return hit;
+  }
+  // 3) 双向包含（去掉括号说明后）
+  return options.find(option => {
+    const text = bare(option);
+    return Boolean(text) && (text.includes(target) || target.includes(text));
+  }) || null;
 }
 
 export function extractVariantPriceMap(body: unknown): Record<string, string> {

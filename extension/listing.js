@@ -391,9 +391,16 @@
   function pad2(value) {
     return String(value).padStart(2, "0");
   }
+  function buildYearFolderName(now) {
+    const date = validDate(now);
+    return String(date.getFullYear());
+  }
   function buildMonthFolderName(now) {
-    const date = now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
-    return String(date.getFullYear()) + "-" + pad2(date.getMonth() + 1);
+    const date = validDate(now);
+    return pad2(date.getMonth() + 1);
+  }
+  function validDate(now) {
+    return now && typeof now.getTime === "function" && !Number.isNaN(now.getTime()) ? now : /* @__PURE__ */ new Date();
   }
   function buildFolderName(title, exists, now) {
     const base = sanitizeFileName(title || "", "商品", FOLDER_NAME_MAX);
@@ -411,6 +418,36 @@
   }
   function shortSpecValue(value) {
     return String(value == null ? "" : value).replace(/[【\[(（][^】\])）]*[】\])）]/g, "").replace(/\s+/g, " ").trim();
+  }
+  function matchArkSpecType(groupName, optionNames) {
+    const name = normalizeSpace(groupName || "");
+    if (!name) return null;
+    const options = (Array.isArray(optionNames) ? optionNames : []).map(normalizeSpace).filter(Boolean);
+    if (!options.length) return null;
+    const bare = (text) => String(text || "").replace(/[（(][^）)]*[）)]/g, "").replace(/\s+/g, "").toLowerCase();
+    const target = bare(name);
+    const exact = options.find((option) => bare(option) === target);
+    if (exact) return exact;
+    const rules = [
+      [/颜色|色系|配色|color/i, /颜色/],
+      [/尺码|尺寸|码数|规格|size/i, /尺码|尺寸/],
+      [/身高|高度/i, /身高/],
+      [/年龄/i, /年龄/],
+      [/款式|版型|风格|样式/i, /款式/],
+      [/面料|材质|成分/i, /面料|材质/],
+      [/裤长|衣长|裙长|长度/i, /长度|裤长|衣长/],
+      [/包装|数量|件数/i, /数量|包装/],
+      [/套装|组合/i, /套装/]
+    ];
+    for (const [from, to] of rules) {
+      if (!from.test(name)) continue;
+      const hit = options.find((option) => to.test(option));
+      if (hit) return hit;
+    }
+    return options.find((option) => {
+      const text = bare(option);
+      return Boolean(text) && (text.includes(target) || target.includes(text));
+    }) || null;
   }
   function isListingPayload(value) {
     if (!value || typeof value !== "object") return false;
@@ -638,6 +675,33 @@
       return false;
     }
   }
+  async function measureTrustedPoint(el) {
+    const d = doc();
+    let prev = "";
+    let lastSig = "";
+    let lastHit = "";
+    for (let i = 0; i < 12; i += 1) {
+      let rect;
+      try {
+        rect = el.getBoundingClientRect();
+      } catch (_) {
+        return null;
+      }
+      const sig = [rect.left, rect.top, rect.width, rect.height].map(Math.round).join(",");
+      lastSig = sig;
+      if (rect.width > 0 && rect.height > 0 && sig === prev) {
+        const x = Math.round(rect.left + rect.width / 2);
+        const y = Math.round(rect.top + rect.height / 2);
+        const hit = d && d.elementFromPoint ? d.elementFromPoint(x, y) : null;
+        if (hit && (hit === el || el.contains(hit) || hit.contains(el))) return { x, y };
+        lastHit = hit ? hit.tagName + "." + String(hit.className || "").slice(0, 40) : "null";
+      }
+      prev = sig;
+      await delay(120);
+    }
+    appendLog("可信点击取点失败：rect=" + lastSig + " hit=" + (lastHit || "未稳定"));
+    return null;
+  }
   async function sendTrustedInput(els, hover, scroll = true) {
     const list = Array.isArray(els) ? els.filter(Boolean) : [els].filter(Boolean);
     if (!list.length) return false;
@@ -648,16 +712,9 @@
           el.scrollIntoView({ block: "center", inline: "center" });
         } catch (_) {
         }
-        await delay(120);
       }
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        points.push({
-          x: Math.round(rect.left + rect.width / 2),
-          y: Math.round(rect.top + rect.height / 2),
-          hover: Boolean(hover)
-        });
-      }
+      const point = await measureTrustedPoint(el);
+      if (point) points.push({ x: point.x, y: point.y, hover: Boolean(hover) });
     }
     if (!points.length) return false;
     const api = chromeApi();
@@ -729,7 +786,8 @@
       ...all('[role="dialog"]').filter(isVisible),
       ...all(".d-drawer").filter(isVisible)
     ];
-    return candidates.find((el) => el.querySelector(".d-virtual-tree")) || candidates[0] || null;
+    const withTree = candidates.filter((el) => el.querySelector(".d-virtual-tree"));
+    return withTree[withTree.length - 1] || candidates[candidates.length - 1] || null;
   }
   function pickOption(selectEl, label) {
     if (!selectEl) return Promise.resolve(false);
@@ -1025,9 +1083,16 @@
     if (!d) return [];
     return all(".d-virtual-tree-node-selected", d).filter(isRendered).map(textOf);
   }
+  function buildFolderPath(folderName, st) {
+    const year = st && st.yearFolderName;
+    const month = st && st.monthFolderName;
+    if (month && /^\d{4}-\d{2}$/.test(month)) return [month.slice(0, 4), month.slice(5, 7), folderName];
+    if (year && month) return [year, month, folderName];
+    if (month) return [month, folderName];
+    return [folderName];
+  }
   function folderPath(folderName) {
-    const month = state && state.monthFolderName;
-    return month ? [month, folderName] : [folderName];
+    return buildFolderPath(folderName, state);
   }
   async function enterSpaceFolder(names) {
     for (const name of names) {
@@ -1042,7 +1107,7 @@
     const text = dialog ? textOf(dialog) : "";
     return /已存在|重复|同名|创建失败/.test(text);
   }
-  async function ensureMonthFolder(name) {
+  async function ensureSpaceFolder(name) {
     const existing = await waitFor(() => folderNode(name), 3e4);
     if (existing) {
       clickElement(existing);
@@ -1058,7 +1123,7 @@
     if (!clickText("button", "确定", dialog)) throw new Error("无法确认新建文件夹");
     await delay(1200);
     const folder = await waitFor(() => folderNode(name), 3e4);
-    if (!folder) throw new Error("无法创建月份文件夹：" + name);
+    if (!folder) throw new Error("无法创建文件夹：" + name);
     clickElement(folder);
     await pace();
   }
@@ -1066,8 +1131,14 @@
     setStatus("正在创建图片文件夹…");
     paddle();
     const baseTitle = payload.title;
-    const monthName = state && state.monthFolderName || buildMonthFolderName(/* @__PURE__ */ new Date());
-    await ensureMonthFolder(monthName);
+    let yearName = state && state.yearFolderName || buildYearFolderName(/* @__PURE__ */ new Date());
+    let monthName = state && state.monthFolderName || buildMonthFolderName(/* @__PURE__ */ new Date());
+    if (/^\d{4}-\d{2}$/.test(monthName)) {
+      yearName = monthName.slice(0, 4);
+      monthName = monthName.slice(5, 7);
+    }
+    await ensureSpaceFolder(yearName);
+    await ensureSpaceFolder(monthName);
     let folderName = TEST_UNIQUE_FOLDER ? buildTestFolderName(baseTitle, /* @__PURE__ */ new Date()) : buildFolderName(baseTitle, folderNames().includes(baseTitle), /* @__PURE__ */ new Date());
     let created = false;
     for (let attempt = 0; attempt < 2 && !created; attempt += 1) {
@@ -1090,8 +1161,8 @@
       created = await waitFor(() => folderNames().includes(folderName), 3e4, 200);
     }
     if (!created) throw new Error("无法创建文件夹（可能重名）");
-    await saveState({ step: "upload", folderName, monthFolderName: monthName });
-    appendLog("文件夹：" + monthName + "/" + folderName);
+    await saveState({ step: "upload", folderName, monthFolderName: monthName, yearFolderName: yearName });
+    appendLog("文件夹：" + yearName + "/" + monthName + "/" + folderName);
     return "upload";
   }
   async function uploadGroup(folderName, urls, prefix, label) {
@@ -1173,12 +1244,14 @@
     const scroller = anchor && anchor.closest && anchor.closest(".vue-recycle-scroller") || (scope && scope.querySelector ? scope.querySelector(".vue-recycle-scroller") : null);
     if (!scroller) return null;
     scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
     await delay(300);
     for (let guard = 0; guard < 40; guard += 1) {
       const hit = folderNode(name, scope);
       if (hit) return hit;
       const before = scroller.scrollTop;
       scroller.scrollTop = Math.min(before + Math.max(60, scroller.clientHeight - 40), scroller.scrollHeight);
+      scroller.dispatchEvent(new Event("scroll", { bubbles: true }));
       await delay(350);
       if (scroller.scrollTop === before) break;
     }
@@ -1187,6 +1260,8 @@
   async function selectFolderInPicker(folderName) {
     const dialog = await waitFor(() => pickerRoot(), 6e4);
     if (!dialog) throw new Error("图片选择抽屉未出现");
+    const visibleLayers = all('.d-drawer, [role="dialog"]').filter(isVisible).length;
+    if (visibleLayers > 1) appendLog("检测到多个可见弹层（" + visibleLayers + "），按含文件夹树的首个处理");
     const rootTitle = folderNode("我的图片", dialog);
     const rootNode = rootTitle && rootTitle.closest ? rootTitle.closest(".d-virtual-tree-node") : null;
     const rootSwitcher = rootNode ? rootNode.querySelector(".d-tree-switcher-close") : null;
@@ -1201,16 +1276,34 @@
       let folder = await waitFor(() => folderNode(name, dialog), 8e3, 250);
       if (!folder) folder = await scrollTreeToNode(name, dialog, anchor);
       if (!folder) throw new Error("图片抽屉里找不到文件夹：" + name);
-      const inFolder = () => selectedFolderTexts(dialog).some((text) => text.includes(name));
+      const inFolder = () => selectedFolderTexts(dialog).some((text) => {
+        const parts = String(text || "").split("/").map((part) => part.trim());
+        return parts[parts.length - 1] === name || parts.includes(name);
+      });
       if (!inFolder()) {
-        if (!await trustedClicks([folder])) clickElement(folder);
-        let entered = await waitFor(inFolder, 12e3, 200);
-        if (!entered) {
-          const title = folder.querySelector(".d-virtual-tree-node-title") || folder;
-          if (!await trustedClicks([title])) clickElement(title);
-          entered = await waitFor(inFolder, 12e3, 200);
+        for (let attempt = 0; attempt < 4 && !inFolder(); attempt += 1) {
+          const current = folderNode(name, dialog) || await scrollTreeToNode(name, dialog, anchor);
+          if (!current) {
+            appendLog("未找到文件夹节点：" + name + "（第 " + (attempt + 1) + " 次）");
+            continue;
+          }
+          let rectText = "";
+          try {
+            const r = current.getBoundingClientRect();
+            rectText = [r.left, r.top, r.width, r.height].map(Math.round).join(",");
+          } catch (_) {
+          }
+          const clicked = await trustedClicks([current]);
+          appendLog("进入文件夹 " + name + "（第 " + (attempt + 1) + " 次）：rect=" + rectText + " 可信点击=" + (clicked ? "ok" : "fail") + " 已选=" + (selectedFolderTexts(dialog).join("|") || "无"));
+          if (!clicked) clickElement(current);
+          if (await waitFor(inFolder, 3e3, 200)) break;
+          const title = current.querySelector(".d-virtual-tree-node-title") || current;
+          if (title !== current) {
+            if (!await trustedClicks([title])) clickElement(title);
+            if (await waitFor(inFolder, 3e3, 200)) break;
+          }
         }
-        if (!entered) throw new Error("未能进入图片文件夹：" + name);
+        if (!inFolder()) throw new Error("未能进入图片文件夹：" + name);
       }
       anchor = folderNode(name, dialog) || folder;
       if (index < path.length - 1) {
@@ -1260,6 +1353,7 @@
     }, 3e4);
     if (!confirm) throw new Error("图片抽屉无确认按钮");
     clickElement(confirm);
+    await waitFor(() => pickerRoot() ? null : true, 5e3, 150);
   }
   async function stepCreate() {
     setStatus("正在上传商品主图…");
@@ -1406,10 +1500,12 @@
       await delay(2e3);
     }
     if (!card) {
-      appendLog("根目录未找到共用详情图 " + SHARED_DETAIL_NAME + "（选中 " + selectedText() + "，根节点 y=" + rootY + "），跳过");
+      const cardCount = all(".material-image-card", dialog).length;
+      appendLog("根目录未找到共用详情图 " + SHARED_DETAIL_NAME + "（选中 " + selectedText() + "，根节点 y=" + rootY + "，卡片数=" + cardCount + "），跳过");
       const cancel = findByText("button", "取消", dialog);
       if (cancel) clickElement(cancel);
-      await delay(400);
+      await waitFor(() => pickerRoot() ? null : true, 4e3, 150);
+      await delay(200);
       return false;
     }
     if (!await trustedClicks([card])) clickElement(card);
@@ -1464,37 +1560,44 @@
     const field = fields.find((f) => textOf(f).includes("添加规格类型")) || fields[0];
     if (!field) return;
     for (const group of groups) {
-      const label = all("*", field).find((el) => !el.children.length && textOf(el) === group.name);
-      if (!label) {
+      const boxes = all(".d-checkbox-main-label", field);
+      const boxTexts = boxes.map(textOf);
+      const optionName = matchArkSpecType(group.name, boxTexts);
+      const box = optionName ? boxes[boxTexts.indexOf(optionName)] : null;
+      if (!box) {
         appendLog("找不到规格类型复选框：" + group.name);
         continue;
       }
-      const box = label.closest(".d-checkbox-main-label") || label.parentElement;
       const checked = () => {
-        const sim = box && box.querySelector(".d-checkbox-simulator");
+        const sim = box.querySelector(".d-checkbox-simulator");
         return Boolean(sim && !sim.classList.contains("unchecked"));
       };
       if (!checked()) {
-        const candidates = [box, box && box.querySelector(".d-checkbox-simulator"), label].filter(Boolean);
+        const inner = all("*", box).find((el) => !el.children.length && textOf(el) === optionName);
+        const candidates = [box, box.querySelector(".d-checkbox-simulator"), inner].filter(Boolean);
         for (const target of candidates) {
           if (!await trustedClicks([target])) clickWithMouseEvents(target);
           await delay(600);
           if (checked()) break;
         }
         if (!checked()) {
-          appendLog("规格类型勾选失败：" + group.name);
+          appendLog("规格类型勾选失败：" + group.name + " → " + optionName);
           continue;
         }
         await pace();
       }
-      appendLog("已勾选规格类型：" + group.name);
-      const title = all("*", field).find((el) => !el.children.length && textOf(el) === group.name);
-      let root = title ? title.parentElement : null;
-      while (root && root !== field && !all('input[placeholder^="请选择或输入自定义规格值"]', root).length) {
-        root = root.parentElement;
+      appendLog("已勾选规格类型：" + group.name + (optionName === group.name ? "" : " → " + optionName));
+      const titles = all("*", field).filter((el) => !el.children.length && textOf(el) === optionName && !el.closest(".d-checkbox-main-label"));
+      let root = null;
+      for (let i = titles.length - 1; i >= 0 && !root; i -= 1) {
+        let candidate = titles[i].parentElement;
+        while (candidate && candidate !== field && !all('input[placeholder^="请选择或输入自定义规格值"]', candidate).length) {
+          candidate = candidate.parentElement;
+        }
+        if (candidate && candidate !== field) root = candidate;
       }
-      if (!root || root === field) {
-        appendLog("规格值输入区未出现：" + group.name);
+      if (!root) {
+        appendLog("规格值输入区未出现：" + optionName);
         continue;
       }
       for (const value of group.values) {
@@ -1738,7 +1841,7 @@
     }
   }
   if (isTestMode()) {
-    globalThis.__XHS_LISTING_TEST_API__ = { normalizeForUpload };
+    globalThis.__XHS_LISTING_TEST_API__ = { normalizeForUpload, buildFolderPath };
   }
   if (doc() && doc().readyState === "loading") {
     doc().addEventListener("DOMContentLoaded", () => {
