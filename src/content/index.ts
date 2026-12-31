@@ -185,7 +185,7 @@ const BATCH_SCOPE_INNER_ID = 'xhs-enhanced-batch-scope-inner';
 const BATCH_SCOPE_ALL_ID = 'xhs-enhanced-batch-scope-all';
 const BATCH_PROGRESS_ID = 'xhs-enhanced-batch-progress';
 const SELECTORS = Object.freeze({
-  noteLinks: 'a[href*="/explore/"],a[href*="/discovery/item/"],a[href*="/search_result/"]',
+  noteLinks: 'a[href*="/explore/"],a[href*="/discovery/item/"],a[href*="/search_result/"],a[href*="/search_result_ai/"]',
   cardContainers: '[data-note-card],article.note-item,section.note-item,.note-item',
   likeNodes: '[data-like-count],[data-xhs-like-count],[aria-label*="点赞"],[title*="点赞"],.like-wrapper .count,.like-count',
   contentRoots: '[data-note-list],.feeds-page,.note-list,main'

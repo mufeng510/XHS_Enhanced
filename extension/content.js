@@ -32,8 +32,8 @@
   var SHARE_BASE = "https://www.xiaohongshu.com/";
   var XSEC_TOKEN_QUERY = "xsec_token";
   var XSEC_SOURCE_VALUE = "pc_feed";
-  var NOTE_ID_PATTERN = /\/(?:explore|discovery\/item|search_result)\/([A-Za-z0-9]+)/;
-  var DETAIL_ROUTE_PATTERN = /^\/(?:explore|discovery\/item|search_result)\/[A-Za-z0-9]+$|^\/user\/profile\/[A-Za-z0-9]+\/[A-Za-z0-9]+$/;
+  var NOTE_ID_PATTERN = /\/(?:explore|discovery\/item|search_result(?:_ai)?)\/([A-Za-z0-9]+)/;
+  var DETAIL_ROUTE_PATTERN = /^\/(?:explore|discovery\/item|search_result(?:_ai)?)\/[A-Za-z0-9]+$|^\/user\/profile\/[A-Za-z0-9]+\/[A-Za-z0-9]+$/;
   function parseThreshold(value) {
     const text = String(value == null ? "" : value);
     if (!/^(?:0|[1-9]\d*)$/.test(text)) return { ok: false };
@@ -57,7 +57,7 @@
   }
   function isTargetRoute(pathname) {
     const path = String(pathname || "").split("?")[0].replace(/\/+$/, "");
-    return path === "/search_result" || path === "/explore" || path.startsWith("/user/profile/");
+    return path === "/search_result" || path === "/search_result_ai" || path === "/explore" || path.startsWith("/user/profile/");
   }
   function isProfileRoute(pathname) {
     const path = String(pathname || "").split("?")[0];
@@ -3208,7 +3208,7 @@
   var BATCH_SCOPE_ALL_ID = "xhs-enhanced-batch-scope-all";
   var BATCH_PROGRESS_ID = "xhs-enhanced-batch-progress";
   var SELECTORS = Object.freeze({
-    noteLinks: 'a[href*="/explore/"],a[href*="/discovery/item/"],a[href*="/search_result/"]',
+    noteLinks: 'a[href*="/explore/"],a[href*="/discovery/item/"],a[href*="/search_result/"],a[href*="/search_result_ai/"]',
     cardContainers: "[data-note-card],article.note-item,section.note-item,.note-item",
     likeNodes: '[data-like-count],[data-xhs-like-count],[aria-label*="点赞"],[title*="点赞"],.like-wrapper .count,.like-count',
     contentRoots: "[data-note-list],.feeds-page,.note-list,main"

@@ -10,12 +10,12 @@ export const SHARE_BASE = 'https://www.xiaohongshu.com/';
 export const XSEC_TOKEN_QUERY = 'xsec_token';
 export const XSEC_SOURCE_VALUE = 'pc_feed';
 
-export const NOTE_ID_PATTERN = /\/(?:explore|discovery\/item|search_result)\/([A-Za-z0-9]+)/;
+export const NOTE_ID_PATTERN = /\/(?:explore|discovery\/item|search_result(?:_ai)?)\/([A-Za-z0-9]+)/;
 // Real __INITIAL_STATE__ uses camelCase xsecToken; noteCard often has noteId next to xsecToken.
 const NOTE_ID_THEN_TOKEN_PATTERN = /"noteId"\s*:\s*"([0-9a-fA-F]+)"\s*,\s*"xsecToken"\s*:\s*"([^"]+)"/g;
 const TOKEN_THEN_NOTE_ID_PATTERN = /"xsecToken"\s*:\s*"([^"]+)"(?:(?!"xsecToken"\s*:)[\s\S]){0,1200}?"noteId"\s*:\s*"([0-9a-fA-F]+)"/g;
 const OUTER_ENTRY_TOKEN_PATTERN = /"id"\s*:\s*"([0-9a-fA-F]+)"(?:(?!"id"\s*:\s*")[\s\S]){0,4000}?"ssrRendered"\s*:\s*(?:true|false)\s*,\s*"xsecToken"\s*:\s*"([^"]+)"/g;
-export const DETAIL_ROUTE_PATTERN = /^\/(?:explore|discovery\/item|search_result)\/[A-Za-z0-9]+$|^\/user\/profile\/[A-Za-z0-9]+\/[A-Za-z0-9]+$/;
+export const DETAIL_ROUTE_PATTERN = /^\/(?:explore|discovery\/item|search_result(?:_ai)?)\/[A-Za-z0-9]+$|^\/user\/profile\/[A-Za-z0-9]+\/[A-Za-z0-9]+$/;
 
 // 已观察到的 __INITIAL_STATE__ / note 详情片段形态。只声明代码会访问的键，值
 // 一律 unknown/可选：运行时逐字段探测（typeof / Array.isArray），类型不承诺
@@ -79,7 +79,7 @@ export function isTargetRoute(pathname: unknown): boolean {
   // cards; /explore/<id> etc. are note detail views and are excluded by the
   // exact match.
   const path = String(pathname || '').split('?')[0].replace(/\/+$/, '');
-  return path === '/search_result' || path === '/explore' || path.startsWith('/user/profile/');
+  return path === '/search_result' || path === '/search_result_ai' || path === '/explore' || path.startsWith('/user/profile/');
 }
 
 export function isProfileRoute(pathname: unknown): boolean {

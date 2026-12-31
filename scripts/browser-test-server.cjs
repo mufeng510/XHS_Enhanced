@@ -6,7 +6,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const port = Number(process.argv[2]);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('A valid port is required');
-const routeHarness = pathname => pathname === '/search_result' || pathname.startsWith('/user/profile/') || pathname.startsWith('/explore/');
+const routeHarness = pathname => pathname === '/search_result' || pathname === '/search_result_ai' || pathname.startsWith('/user/profile/') || pathname.startsWith('/explore/');
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
 
 http.createServer((request, response) => {
