@@ -12,7 +12,7 @@ import {
   createImageBitmapSafe, sourceDimensions, canvasToBlob
 } from '../lib/goods-image';
 import {
-  LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY,
+  LISTING_PAYLOAD_KEY, LISTING_STATE_KEY, LISTING_ABORT_KEY, LISTING_CACHE_KEY,
   LISTING_INJECT_FILES_MESSAGE, LISTING_TRUSTED_CLICK_MESSAGE,
   ARK_PICTURE_SPACE_URL, ARK_CREATE_URL, SHIPPING_TEMPLATE, SALE_TIME_LABEL, DEFAULT_INVENTORY,
   FOLDER_NAME_MAX,
@@ -23,6 +23,7 @@ import type { ListingPayload } from '../lib/listing';
 const ROOT = getRootSafe();
 const PANEL_ID = 'xhs-enhanced-listing-progress';
 const ABORT_ID = 'xhs-enhanced-listing-abort';
+const CONFIRM_ID = 'xhs-enhanced-listing-confirm';
 const MINIMIZE_ID = 'xhs-enhanced-listing-minimize';
 const CLOSE_ID = 'xhs-enhanced-listing-close';
 
@@ -44,6 +45,18 @@ interface ListingState {
 
 // payload / state 在 run() 里读取并校验后才进入各步骤函数（STEP_RUNNERS 仅由
 // run() 在校验之后调度）；模块加载到 run() 之间恒为 null，类型上按非空使用。
+// 图片上传结果的持久缓存：key = 商品 ID（payload.goodsId），第二次上架同一
+// 商品时直接复用已上传的文件夹，不重复上传；图片 URL 指纹变化或文件夹被删
+// 时自动回退到正常上传。
+interface UploadCacheRecord {
+  fingerprint: string;
+  folderName: string;
+  yearFolderName: string;
+  monthFolderName: string;
+  uploaded: Record<string, boolean>;
+  updatedAt?: number;
+}
+
 let payload: ListingPayload = null as unknown as ListingPayload;
 let state: ListingState = null as unknown as ListingState;
 // 测试期临时：每轮新建的文件夹名都带时间戳，避免历史同名文件夹里的旧图混进来。
@@ -137,6 +150,65 @@ async function checkAbort(): Promise<boolean> {
   return stopped;
 }
 
+// 商品有真实 ID 时才做缓存；goodsId 缺失（兜底值 'goods'）时不复用，避免串单。
+function cacheableGoodsId(): string {
+  const id = String((payload && payload.goodsId) || '');
+  return id && id !== 'goods' ? id : '';
+}
+
+function uploadFingerprint(): string {
+  const main = (payload.images.main || []).map(String);
+  const detail = (payload.images.detail || []).map(String);
+  const sku = (payload.skus || []).map(item => (item && item.url) || '').filter(Boolean);
+  const text = JSON.stringify([main, detail, sku]);
+  let hash = 5381;
+  for (let i = 0; i < text.length; i += 1) hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0;
+  return hash.toString(16) + ':' + main.length + ':' + detail.length + ':' + sku.length;
+}
+
+async function readUploadCache(goodsId: string): Promise<UploadCacheRecord | null> {
+  const map = await readStore(storageLocal(), LISTING_CACHE_KEY);
+  const record = map && typeof map === 'object' ? map[goodsId] : null;
+  return record && typeof record === 'object' && record.folderName ? record as UploadCacheRecord : null;
+}
+
+async function rememberUpload(): Promise<void> {
+  const goodsId = cacheableGoodsId();
+  if (!goodsId) return;
+  const map = await readStore(storageLocal(), LISTING_CACHE_KEY);
+  const next = map && typeof map === 'object' ? Object.assign({}, map) : {} as Record<string, UploadCacheRecord>;
+  next[goodsId] = {
+    fingerprint: uploadFingerprint(),
+    folderName: state.folderName || '',
+    yearFolderName: state.yearFolderName || '',
+    monthFolderName: state.monthFolderName || '',
+    uploaded: Object.assign({}, state.uploaded || {}),
+    updatedAt: Date.now()
+  };
+  await writeStore(storageLocal(), LISTING_CACHE_KEY, next);
+}
+
+let confirmResolver: (() => void) | null = null;
+let confirmPending = false;
+
+// 需要人工拍板的节点（类目确认）：暂停自动流程，等用户点面板上的确认按钮。
+async function waitForUserConfirm(message: string): Promise<void> {
+  if (!panel || !panel.isConnected) ensurePanel();
+  if (stopped) throw new Error('已中止');
+  setStatus(message);
+  const btn = panel && panel.querySelector('[data-role="confirm"]') as HTMLElement | null;
+  if (btn) btn.style.display = '';
+  confirmPending = true;
+  try {
+    await new Promise<void>((resolve) => { confirmResolver = resolve; });
+  } finally {
+    confirmResolver = null;
+    confirmPending = false;
+    if (btn) btn.style.display = 'none';
+  }
+  if (stopped || await checkAbort()) throw new Error('已中止');
+}
+
 function setStatus(text: unknown): void {
   if (!panel || !panel.isConnected) return;
   const node = panel.querySelector('[data-role="status"]');
@@ -205,6 +277,19 @@ function ensurePanel(): void {
   log.setAttribute('data-role', 'log');
   log.setAttribute('style', 'max-height:120px;overflow:auto;margin-top:6px;opacity:.8');
   body.appendChild(log);
+  const confirm = d.createElement('button');
+  confirm.type = 'button';
+  confirm.id = CONFIRM_ID;
+  confirm.setAttribute('data-role', 'confirm');
+  confirm.textContent = '类目无误，继续下一步';
+  confirm.setAttribute('style', 'display:none;margin-top:8px;width:100%;border:0;border-radius:6px;background:#ff2442;color:#fff;padding:6px 10px;cursor:pointer;font-weight:600');
+  confirm.addEventListener('click', () => {
+    confirmPending = true;
+    const resolve = confirmResolver;
+    confirmResolver = null;
+    if (resolve) resolve();
+  });
+  body.appendChild(confirm);
   const abort = d.createElement('button');
   abort.type = 'button';
   abort.id = ABORT_ID;
@@ -215,6 +300,10 @@ function ensurePanel(): void {
     // 保留中止标记，不清除：后续步骤/新页面读到它就不会自动恢复。
     await writeStore(stateStore(), LISTING_ABORT_KEY, { stop: true, at: Date.now() });
     setStatus('已中止，不再自动恢复；如需重跑请清理草稿箱/图片空间后重新点一键上架');
+    confirmPending = false;
+    const resolve = confirmResolver;
+    confirmResolver = null;
+    if (resolve) resolve();
   });
   body.appendChild(abort);
   panel.appendChild(body);
@@ -229,6 +318,11 @@ function ensurePanel(): void {
     panel!.style.maxWidth = collapsed ? '60vw' : '';
   });
   closeBtn.addEventListener('click', () => {
+    // 等待人工确认类目时不允许关掉面板，否则确认按钮/中止入口都没了。
+    if (confirmPending) {
+      setStatus('请先点「类目无误，继续下一步」或「中止上架」');
+      return;
+    }
     // 只移除覆盖层，不中止流程；上架结束后关掉即可恢复操作。
     if (panel) panel.remove();
     panel = null;
@@ -790,9 +884,74 @@ async function ensureSpaceFolder(name: string): Promise<void> {
   await pace();
 }
 
+// 第二次上架同一商品：图片已经在图片空间里就不重复上传。
+// 命中条件：同商品 ID + 图片 URL 指纹一致 + 上次的 YYYY/MM/文件夹仍存在。
+// 返回下一步：'create'（全部图片都在）或 'upload'（只上传剩余分组）；未命中返回 null。
+async function tryReuseUpload(): Promise<string | null> {
+  const goodsId = cacheableGoodsId();
+  if (!goodsId) return null;
+  const record = await readUploadCache(goodsId);
+  if (!record) return null;
+  if (record.fingerprint !== uploadFingerprint()) {
+    appendLog('图片条目与上次不同，重新上传');
+    return null;
+  }
+  let yearName = record.yearFolderName || '';
+  let monthName = record.monthFolderName || '';
+  if (/^\d{4}-\d{2}$/.test(monthName)) {
+    yearName = monthName.slice(0, 4);
+    monthName = monthName.slice(5, 7);
+  }
+  if (!monthName) return null;
+  appendLog('发现该商品上次已上传的图片，检查文件夹是否还在…');
+  const yearNode = await waitFor(() => folderNode(yearName), 8000);
+  if (!yearNode) {
+    appendLog('上次的文件夹已不存在，重新上传');
+    return null;
+  }
+  clickElement(yearNode);
+  await pace();
+  const monthNode = await waitFor(() => folderNode(monthName), 5000);
+  if (!monthNode) {
+    appendLog('上次的文件夹已不存在，重新上传');
+    return null;
+  }
+  clickElement(monthNode);
+  await pace();
+  const folder = await waitFor(() => folderNode(record.folderName), 5000);
+  if (!folder) {
+    appendLog('上次的文件夹已不存在，重新上传');
+    return null;
+  }
+  clickElement(folder);
+  await pace();
+  const uploaded = record.uploaded && typeof record.uploaded === 'object' ? Object.assign({}, record.uploaded) : {};
+  await saveState({
+    folderName: record.folderName,
+    yearFolderName: yearName,
+    monthFolderName: monthName,
+    uploaded
+  });
+  const skuNeeded = (payload.skus || []).some(item => item && item.url);
+  const complete = !!uploaded.main && !!uploaded.detail && (!skuNeeded || !!uploaded.sku);
+  if (complete) {
+    appendLog('复用上次已上传的图片：' + yearName + '/' + monthName + '/' + record.folderName);
+    setStatus('复用上次已上传的图片，跳过上传');
+    await saveState({ step: 'create' });
+    await pace();
+    ROOT.location.assign(ARK_CREATE_URL);
+    return 'create';
+  }
+  appendLog('复用上次的文件夹，只补传剩余分组');
+  await saveState({ step: 'upload' });
+  return 'upload';
+}
+
 async function stepFolder(): Promise<string> {
   setStatus('正在创建图片文件夹…');
   paddle();
+  const reused = await tryReuseUpload();
+  if (reused) return reused;
   // payload.title 已经按「·」截断过，这里不能再截一次。
   const baseTitle = payload.title;
   // 归档结构：根目录/YYYY/MM/商品文件夹（用户 2026-12-30 定的层级）。
@@ -830,7 +989,8 @@ async function stepFolder(): Promise<string> {
     created = await waitFor(() => folderNames().includes(folderName), 30000, 200);
   }
   if (!created) throw new Error('无法创建文件夹（可能重名）');
-  await saveState({ step: 'upload', folderName, monthFolderName: monthName, yearFolderName: yearName });
+  await saveState({ step: 'upload', folderName, monthFolderName: monthName, yearFolderName: yearName, uploaded: {} });
+  await rememberUpload();
   appendLog('文件夹：' + yearName + '/' + monthName + '/' + folderName);
   return 'upload';
 }
@@ -896,19 +1056,23 @@ async function stepUpload(): Promise<string> {
     await uploadGroup(folderName, payload.images.main, MAIN_PREFIX, '主图');
     uploaded = Object.assign({}, uploaded, { main: true });
     await saveState({ uploaded });
+    await rememberUpload();
   }
   if (!uploaded.detail) {
     await uploadGroup(folderName, payload.images.detail, DETAIL_PREFIX, '详情图');
     uploaded = Object.assign({}, uploaded, { detail: true });
     await saveState({ uploaded });
+    await rememberUpload();
   }
   const skuUrls = (payload.skus || []).map(s => s.url).filter(Boolean);
   if (skuUrls.length && !uploaded.sku) {
     await uploadGroup(folderName, skuUrls, SKU_PREFIX, 'SKU 图');
     uploaded = Object.assign({}, uploaded, { sku: true });
     await saveState({ uploaded });
+    await rememberUpload();
   }
   await saveState({ step: 'create' });
+  await rememberUpload();
   setStatus('图片已存入文件夹，正在打开商品发布页…');
   await pace();
   ROOT.location.assign(ARK_CREATE_URL);
@@ -1092,6 +1256,8 @@ async function stepCreate(): Promise<string> {
   }
   if (!classified) throw new Error('商品类目未自动生成');
   await pace();
+  // 用户要求：类目识别出来后先停下来，等人工核对无误再继续。
+  await waitForUserConfirm('已识别类目，请核对无误后点击「类目无误，继续下一步」');
   await clickTextWhenReady('button', '信息已确认，下一步', 60000);
   await saveState({ step: 'detail' });
   setStatus('已提交第一步，正在处理图文信息…');
@@ -1558,31 +1724,24 @@ async function run(): Promise<void> {
   if (running) return;
   running = true;
   try {
-    ensurePanel();
     payload = await readPayload() as ListingPayload;
     state = await readState();
-    if (!payload) {
-      setStatus('没有找到上架数据，请回到商品页重新点击「一键上架」');
-      return;
-    }
     // 关键安全门：状态是上次点击「一键上架」留下的。超时（如从草稿箱打开旧商品）
     // 或非上架路由（草稿/编辑页）时绝不接管页面，也绝不能跳转过去。
+    // 没有活跃上架任务时也不创建悬浮面板，避免平时逛千帆被挡住视线。
     const updatedAt = Number(state && state.updatedAt) || 0;
     const path = String(ROOT.location && ROOT.location.pathname || '');
     const onListingRoute = path === '/app-system/pictureSpace' || path === '/app-item/good/create';
-    if (!updatedAt || Date.now() - updatedAt > RUN_TTL_MS) {
-      appendLog('上架状态已过期，未自动运行');
-      await clearRunState();
+    if (!payload || !updatedAt || Date.now() - updatedAt > RUN_TTL_MS) {
+      if (updatedAt) await clearRunState();
       return;
     }
-    if (!onListingRoute) {
-      appendLog('非上架页面，未自动运行');
-      return;
-    }
+    if (!onListingRoute) return;
     if (await checkAbort()) {
-      setStatus('已中止');
+      stopped = true;
       return;
     }
+    ensurePanel();
     let step = state.step || 'folder';
     if (state.uploaded && Object.keys(state.uploaded).length) {
       appendLog('恢复进度：已上传 ' + Object.keys(state.uploaded).join('/'));

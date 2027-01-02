@@ -1834,11 +1834,27 @@
     const value = label && label.parentElement ? label.parentElement.querySelector("p.text") : null;
     return value ? normalizeSpace(value.textContent) : "";
   }
+  function looksLikeLatinBrand(segment) {
+    return /^[A-Za-z0-9][A-Za-z0-9 .&'’_-]*$/.test(segment);
+  }
   function buildListingTitle(rawTitle, maxLength = TITLE_MAX) {
     const text = normalizeSpace(rawTitle || "");
-    const parts = text.split("·");
-    const core = parts.length > 1 ? parts.slice(1).join("·").trim() : text;
-    const cleaned = core || text;
+    let cleaned = text;
+    if (text.includes("·")) {
+      const parts = text.split("·").map((part) => part.trim());
+      const first = parts[0] || "";
+      const last = parts[parts.length - 1] || "";
+      const firstChars = Array.from(first).length;
+      const lastChars = Array.from(last).length;
+      if (parts.length > 1 && looksLikeLatinBrand(first)) {
+        cleaned = parts.slice(1).join("·").trim() || text;
+      } else if (parts.length > 1 && lastChars > 0 && lastChars * 2 < firstChars) {
+        cleaned = parts.slice(0, -1).join("·").trim() || text;
+      } else {
+        const core = parts.slice(1).join("·").trim();
+        cleaned = core || text;
+      }
+    }
     const chars = Array.from(cleaned);
     const limit = Math.max(1, Number(maxLength) || TITLE_MAX);
     return chars.length > limit ? chars.slice(0, limit).join("") : cleaned;

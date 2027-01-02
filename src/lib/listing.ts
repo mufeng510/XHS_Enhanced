@@ -11,6 +11,7 @@ import { normalizeSpace } from './text.ts';
 export const LISTING_PAYLOAD_KEY = 'xhs-enhanced:listing-payload';
 export const LISTING_STATE_KEY = 'xhs-enhanced:listing-state';
 export const LISTING_ABORT_KEY = 'xhs-enhanced:listing-abort';
+export const LISTING_CACHE_KEY = 'xhs-enhanced:listing-upload-cache';
 export const LISTING_START_MESSAGE = 'xhs-enhanced:listing-start';
 export const LISTING_INJECT_FILES_MESSAGE = 'xhs-enhanced:listing-inject-files';
 export const LISTING_TRUSTED_CLICK_MESSAGE = 'xhs-enhanced:listing-trusted-click';
@@ -67,12 +68,31 @@ export function extractProductTitle(doc: Document | null | undefined): string {
   return value ? normalizeSpace(value.textContent) : '';
 }
 
-// 用户规则：采集到的标题在「·」处截断，去掉首段品牌名；再按 ark 的 60 字上限截断。
+// 用户规则：采集到的标题在「·」处截断，去掉品牌；再按 ark 的 60 字上限截断。
+// 品牌可能在首段（`MagicdollCraft·原创·…`）或在末段（`白色卷毛小羊… · 奶`）。
+function looksLikeLatinBrand(segment: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9 .&'’_-]*$/.test(segment);
+}
+
 export function buildListingTitle(rawTitle: unknown, maxLength: number = TITLE_MAX): string {
   const text = normalizeSpace(rawTitle || '');
-  const parts = text.split('·');
-  const core = parts.length > 1 ? parts.slice(1).join('·').trim() : text;
-  const cleaned = core || text;
+  let cleaned = text;
+  if (text.includes('·')) {
+    const parts = text.split('·').map(part => part.trim());
+    const first = parts[0] || '';
+    const last = parts[parts.length - 1] || '';
+    const firstChars = Array.from(first).length;
+    const lastChars = Array.from(last).length;
+    if (parts.length > 1 && looksLikeLatinBrand(first)) {
+      cleaned = parts.slice(1).join('·').trim() || text;
+    } else if (parts.length > 1 && lastChars > 0 && lastChars * 2 < firstChars) {
+      // 品牌尾缀（如「… · 奶」）：末段远短于主标题，保留前面的商品标题。
+      cleaned = parts.slice(0, -1).join('·').trim() || text;
+    } else {
+      const core = parts.slice(1).join('·').trim();
+      cleaned = core || text;
+    }
+  }
   const chars = Array.from(cleaned);
   const limit = Math.max(1, Number(maxLength) || TITLE_MAX);
   return chars.length > limit ? chars.slice(0, limit).join('') : cleaned;

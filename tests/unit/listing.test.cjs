@@ -90,9 +90,17 @@ test('extractProductTitle reads the product title, not document.title', () => {
   assert.equal(api.extractProductTitle({ querySelectorAll: () => [] }), '');
 });
 
-test('buildListingTitle cuts brand prefix at the middle dot and caps at 60', () => {
+test('buildListingTitle cuts brand prefix/suffix at the middle dot and caps at 60', () => {
   const api = load();
   assert.equal(api.buildListingTitle('MagicdollCraft·原创·可爱生肖羊挂件'), '原创·可爱生肖羊挂件');
+  assert.equal(
+    api.buildListingTitle('白色卷毛小羊公仔圣诞帽围巾玩偶挂件可爱礼物小羊毛绒玩具 · 奶'),
+    '白色卷毛小羊公仔圣诞帽围巾玩偶挂件可爱礼物小羊毛绒玩具'
+  );
+  assert.equal(
+    api.buildListingTitle('2027羊年黄金挂件新款卡通吊坠钥匙扣手机挂件 · 一个装（含金有'),
+    '2027羊年黄金挂件新款卡通吊坠钥匙扣手机挂件'
+  );
   assert.equal(api.buildListingTitle('无中间点的标题'), '无中间点的标题');
   assert.equal(Array.from(api.buildListingTitle('长'.repeat(80))).length, 60);
   assert.equal(api.buildListingTitle(''), '');
